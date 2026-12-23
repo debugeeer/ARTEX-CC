@@ -61,6 +61,11 @@ func RetentionFromEnv(getenv func(string) string) (Retention, error) {
 	return r, nil
 }
 
+// RetentionEnv reads the retention in variable name, or def when it is unset.
+func RetentionEnv(getenv func(string) string, name string, def time.Duration) (time.Duration, error) {
+	return envValue(getenv, name, def, ParseRetention)
+}
+
 func envValue[T any](getenv func(string) string, name string, def T, parse func(string) (T, error)) (T, error) {
 	v := strings.TrimSpace(getenv(name))
 	if v == "" {

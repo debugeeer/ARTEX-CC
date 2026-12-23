@@ -13,7 +13,7 @@ import (
 
 // SchemaVersion is artex.schema_version: the major part changes only on a
 // breaking change, the minor part when fields are added.
-const SchemaVersion = "1.0"
+const SchemaVersion = "1.1"
 
 const ServiceName = "artex-cc"
 
@@ -95,6 +95,9 @@ var reservedKeys = map[string]bool{
 	"deployment.environment": true,
 	"artex.engagement_id":    true,
 }
+
+// FormatTime renders t as the time fields of a record do.
+func FormatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 const timeLayout = "2006-01-02T15:04:05.000000000Z07:00"
 

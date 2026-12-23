@@ -181,7 +181,14 @@
     "artex.audit_config.hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "artex.audit_config.retention_s": { "type": "integer", "minimum": 0 },
     "artex.audit_config.max_bytes": { "type": "integer", "minimum": 0 },
+    "artex.audit_pruned.store": {
+      "description": "The traffic store that was pruned, or absent when rotated audit files were.",
+      "enum": ["traffic", "anthropic"]
+    },
+    "artex.audit_pruned.before": { "$ref": "#/$defs/time" },
+    "artex.audit_pruned.records": { "type": "integer", "minimum": 0 },
     "artex.audit_pruned.files": { "type": "integer", "minimum": 1 },
+    "artex.audit_pruned.body_files": { "type": "integer", "minimum": 0 },
     "artex.audit_pruned.bytes": { "type": "integer", "minimum": 0 },
     "artex.audit_pruned.oldest_kept": {
       "type": "string",
@@ -245,7 +252,11 @@
     },
     {
       "if": { "$ref": "#/$defs/untruncated", "properties": { "event_name": { "const": "artex.audit_pruned" } } },
-      "then": { "required": ["artex.audit_pruned.files", "artex.audit_pruned.bytes"] }
+      "then": {
+        "if": { "required": ["artex.audit_pruned.store"], "properties": { "artex.audit_pruned.store": { "const": "traffic" } } },
+        "then": { "required": ["artex.audit_pruned.body_files", "artex.audit_pruned.bytes", "artex.traffic.deleted", "artex.traffic.kept"] },
+        "else": { "required": ["artex.audit_pruned.files", "artex.audit_pruned.bytes"] }
+      }
     },
     {
       "if": { "$ref": "#/$defs/untruncated", "properties": { "event_name": { "const": "artex.http" } } },
