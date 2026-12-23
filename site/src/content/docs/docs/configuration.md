@@ -470,6 +470,45 @@ Claude Code honors the same proxy variables for its own requests, and the proxy 
 
 Claude Code needs the proxy CA for this, which `NODE_EXTRA_CA_CERTS` provides, and `serve` holds the credential in memory while it forwards each request. To keep Claude Code's traffic off the proxy anyway, add `api.anthropic.com,mcp-proxy.anthropic.com,claude.ai,platform.claude.com` (and any gateway host) to `NO_PROXY`. For Amazon Bedrock, Google Vertex AI or a gateway that `ANTHROPIC_BASE_URL` does not name in the environment of `serve`, list its host in `ARTEX_ANTHROPIC_HOSTS`, or its traffic, credential included, is recorded as target traffic. Claude Code's other connections, such as error reporting to a third-party host, are not Anthropic hosts and are recorded as target traffic. The web UI runner gives each conversation's `claude` the variables itself, tagged with the conversation, unless `ARTEX_AGENT_PROXY=0` (see [Agent traffic](/docs/web-ui/#agent-traffic)).
 
+## Claude Code telemetry
+
+Claude Code can export its own metrics, events and traces over OpenTelemetry; see its [monitoring docs](https://code.claude.com/docs/en/monitoring-usage). ARTEX never turns this on. For web UI chat conversations, set Claude Code's variables in the environment of `serve`, which `claude` inherits:
+
+```sh
+export CLAUDE_CODE_ENABLE_TELEMETRY=1
+export OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp
+export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+artex-cc serve --web
+```
+
+For traces, which are in beta, add `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1` and `OTEL_TRACES_EXPORTER=otlp`. In Docker, set the variables in a `docker-compose.override.yml` (see [Docker overrides](#docker-overrides)), with a collector address the container can reach.
+
+A settings file is not a substitute. Claude Code ignores the variables that turn telemetry on or choose where it goes in a project's `.claude/settings.json` and `.claude/settings.local.json`, and chat conversations never load those files. They load `~/.claude/settings.json` only with `ARTEX_CHAT_USER_CONFIG=1`, and an `OTEL_RESOURCE_ATTRIBUTES` in its `env` can replace the one ARTEX sets.
+
+With `serve --proxy`, `claude` also has the proxy variables, so exports to a collector that is not on loopback can go through the recording proxy and be recorded and checked against the scope as target traffic. Use a collector on loopback, or set `ARTEX_AGENT_PROXY=0`.
+
+When `CLAUDE_CODE_ENABLE_TELEMETRY` is on in the environment of `serve`, ARTEX adds these to `OTEL_RESOURCE_ATTRIBUTES` for each conversation's `claude`, after your own entries. Claude Code can also send usage metrics to Anthropic, depending on your account, and these include the resource attributes; `DISABLE_TELEMETRY=1` turns that off.
+
+| Attribute | Value | In the [audit log](#audit-log) |
+|-----------|-------|------------------|
+| `artex.task_id` | The active engagement when the process started | `artex.task_id` of `artex.tool_call` records |
+| `artex.identity` | `chat/<conversation id>` | `artex.identity` |
+| `artex.instance_id` | This run of `serve` | `service.instance.id` of every record |
+
+- An `artex.*` attribute you set yourself is kept, and ARTEX does not add its own for that key.
+- Conversations have no engagement of their own: their tool calls work on the active one. The attributes are fixed while a process runs, so after `switch_engagement` a conversation already running keeps the old `artex.task_id` until its `claude` starts again. The `artex.task_id` of an `artex.tool_call` record is the active engagement when the call finished.
+- `artex.instance_id` changes each time `serve` starts, unless you set `service.instance.id` in `OTEL_RESOURCE_ATTRIBUTES`.
+- `OTEL_SERVICE_NAME`, and `service.name` in `OTEL_RESOURCE_ATTRIBUTES`, name ARTEX in its audit log. ARTEX removes both for `claude`, which reports its own `service.name`, `claude-code`. Your other entries are passed on unchanged.
+- Percent-encode spaces, commas, semicolons, `=`, `%`, double quotes, backslashes and non-ASCII characters in your values, and keep each value under 255 characters. One malformed entry can make Claude Code drop every resource attribute, ARTEX's included.
+
+To join the two beyond these attributes:
+
+- `trace_id`: with traces on, Claude Code sends a `traceparent` header with its conversation requests to the Anthropic API (behind a gateway set in `ANTHROPIC_BASE_URL`, only with `CLAUDE_CODE_PROPAGATE_TRACEPARENT=1`), and with `--proxy` the `artex.model_request` record of each has its `trace_id` and `span_id`. `artex.tool_call` records have none.
+- `session.id`: Claude Code's session id. For a chat conversation it is the `session_id` that `GET /api/conversations` returns, and with `serve --stdio` the `session.id` of `artex.tool_call` records (see [Audit log](#audit-log)).
+
+ARTEX adds nothing to a Claude Code session you start yourself, such as one that uses `serve --stdio`. Commands that agents run get no `OTEL_*` variables.
+
 ## Shell completion
 
 ```sh
