@@ -82,6 +82,10 @@ services:
       # (default), block or observe, and hosts it never flags.
       ARTEX_EGRESS_POLICY: ${ARTEX_EGRESS_POLICY:-}
       ARTEX_EGRESS_ALLOW: ${ARTEX_EGRESS_ALLOW:-}
+      # How long recorded traffic is kept, such as 30d, and the same for Claude
+      # Code's own API traffic. Empty keeps all of it.
+      ARTEX_TRAFFIC_RETENTION: ${ARTEX_TRAFFIC_RETENTION:-}
+      ARTEX_TRAFFIC_RETENTION_ANTHROPIC: ${ARTEX_TRAFFIC_RETENTION_ANTHROPIC:-}
       # Limit chat agents' shell commands to the recording proxy, DNS and
       # in-scope addresses (scope, default here), to the proxy and DNS alone
       # (proxy), or leave them open (off). serve refuses to start when it

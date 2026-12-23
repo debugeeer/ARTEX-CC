@@ -627,6 +627,15 @@ func cmdServe(args []string) {
 		os.Exit(1)
 	}
 
+	retention, err := traffic.RetentionFromEnv(os.Getenv)
+	if err != nil {
+		slog.Error("invalid traffic retention", "err", err)
+		os.Exit(1)
+	}
+	if *proxyAddr == "" && retention != (traffic.Retention{}) {
+		slog.Warn("traffic retention applies only to a serve with --proxy; use artex-cc traffic purge")
+	}
+
 	autoScope, err := agentScopeAutoApprove(engCfg.AgentScopeAutoApprove, os.Getenv("ARTEX_AGENT_SCOPE_AUTO_APPROVE"))
 	if err != nil {
 		slog.Error("invalid agent scope auto-approve setting", "err", err)
@@ -846,6 +855,8 @@ func cmdServe(args []string) {
 			slog.Error("routing executors through the recording proxy failed", "err", err)
 			os.Exit(1)
 		}
+		t.StartRetention(retention, citedTraffic(s, engCfg))
+		slog.Info("traffic retention", "traffic", retention.Traffic, "anthropic", retention.Anthropic)
 		go runProxy(t.Start, &proxyFailed, cancel)
 		slog.Info("recording proxy started", "addr", t.Addr(), "ca_cert", t.CACertPath())
 	}
