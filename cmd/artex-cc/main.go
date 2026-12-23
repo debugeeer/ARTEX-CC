@@ -67,6 +67,8 @@ func main() {
 		cmdWebInfo(os.Args[2:])
 	case "wrapup":
 		cmdWrapup(os.Args[2:])
+	case "traffic":
+		cmdTraffic(os.Args[2:])
 	case "claude-account":
 		cmdClaudeAccount(os.Args[2:])
 	case "claude-login-server":
@@ -97,6 +99,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  identity    Issue, rotate or inspect client identity tokens")
 	fmt.Fprintln(os.Stderr, "  web-info    Show the web UI URL and how to log in")
 	fmt.Fprintln(os.Stderr, "  wrapup      Send a usage-limit wrap-up signal (for a statusline)")
+	fmt.Fprintln(os.Stderr, "  traffic     Purge recorded traffic older than a date")
 	fmt.Fprintln(os.Stderr, "  claude-account  Add, list, check or remove the Claude accounts web UI conversations run as")
 	fmt.Fprintln(os.Stderr, "  claude-login-server  Run web UI Claude sign-ins for a serve in another container (the claude-login service)")
 	fmt.Fprintln(os.Stderr, "  completion  Generate shell completion script")
@@ -1152,13 +1155,15 @@ func openTraffic(dir, addr string) (*traffic.Traffic, error) {
 	return t, err
 }
 
+func anthropicDir(dataDir string) string { return filepath.Join(dataDir, "traffic-anthropic") }
+
 // anthropicConfig is the recording proxy's Anthropic stream: the hosts from
 // the environment, its own store beside the traffic directory, the audit key
 // for prompt digests, and bodies only with ARTEX_ANTHROPIC_BODIES.
 func anthropicConfig(dataDir string) traffic.AnthropicConfig {
 	c := traffic.AnthropicConfig{
 		Hosts:  traffic.AnthropicHosts(os.Getenv),
-		Dir:    filepath.Join(dataDir, "traffic-anthropic"),
+		Dir:    anthropicDir(dataDir),
 		Bodies: envEnabled("ARTEX_ANTHROPIC_BODIES"),
 	}
 	if key, err := config.AuditKey(dataDir); err != nil {
@@ -1208,12 +1213,7 @@ func shutdown(t *traffic.Traffic, s *store.Store, a *audit.Log, timeout time.Dur
 // openAudit opens the audit streams in dir, else ARTEX_AUDIT_DIR, else
 // <data>/audit. They are always on, since they are the authoritative record.
 func openAudit(dir, dataDir string, engagementID int64) (*audit.Log, error) {
-	if dir == "" {
-		dir = os.Getenv("ARTEX_AUDIT_DIR")
-	}
-	if dir == "" {
-		dir = filepath.Join(dataDir, "audit")
-	}
+	dir = resolveAuditDir(dir, dataDir)
 	heartbeat, err := durationEnv("ARTEX_AUDIT_HEARTBEAT", audit.DefaultHeartbeat)
 	if err != nil {
 		return nil, err
@@ -1222,17 +1222,31 @@ func openAudit(dir, dataDir string, engagementID int64) (*audit.Log, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := audit.Open(audit.Options{
-		Dir:       dir,
-		Heartbeat: heartbeat,
-		Resource:  audit.BuildResource(strings.TrimPrefix(version, "v"), engagementID),
-	})
+	l, err := openAuditLog(dir, heartbeat, engagementID)
 	if err != nil {
 		return nil, err
 	}
 	l.StartRetention(retention)
 	slog.Info("audit log open", "dir", dir, "heartbeat", heartbeat, "retention", retention)
 	return l, nil
+}
+
+func resolveAuditDir(dir, dataDir string) string {
+	if dir == "" {
+		dir = os.Getenv("ARTEX_AUDIT_DIR")
+	}
+	if dir == "" {
+		dir = filepath.Join(dataDir, "audit")
+	}
+	return dir
+}
+
+func openAuditLog(dir string, heartbeat time.Duration, engagementID int64) (*audit.Log, error) {
+	return audit.Open(audit.Options{
+		Dir:       dir,
+		Heartbeat: heartbeat,
+		Resource:  audit.BuildResource(strings.TrimPrefix(version, "v"), engagementID),
+	})
 }
 
 func cmdInit(args []string) {
