@@ -263,7 +263,7 @@ type Traffic struct {
 	dir   string
 	addr  string
 	db    *sql.DB
-	wmu   sync.Mutex // serializes record() vs DeleteHost (incl. blob GC)
+	wmu   storeLock // serializes record() vs DeleteHost (incl. blob GC)
 	seq   atomic.Int64
 	proxy *mproxy.Proxy
 	// ln is the proxy listener Open binds. Start serves on it, and Close closes it
@@ -400,7 +400,7 @@ func Open(dir, addr string) (*Traffic, error) {
 			return nil, err
 		}
 	}
-	for _, d := range []string{filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs")} {
+	for _, d := range []string{filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_blobs", "sha256")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, err
 		}
@@ -423,6 +423,15 @@ func Open(dir, addr string) (*Traffic, error) {
 		return nil, err
 	}
 	t := &Traffic{dir: dir, addr: addr, ln: ln, db: db, closed: make(chan struct{}), snaps: newSnapTable()}
+	if t.wmu.f, err = openLock(filepath.Join(dir, "_index")); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Only owner-only directories: whoever can read one can lock it.
+	if t.wmu.gate, err = openLock(filepath.Join(dir, "_blobs", "sha256")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		db.Close()
+		return nil, err
+	}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -959,6 +968,7 @@ func (t *Traffic) Close() error {
 	if t.ftsq != nil {
 		t.ftsq.close()
 	}
+	t.wmu.close()
 	return t.db.Close()
 }
 
@@ -2718,6 +2728,7 @@ func (t *Traffic) reclaim() {
 			if t.stopping() {
 				return // shutdown must not wait out the remaining budget
 			}
+			time.Sleep(lockYield)
 			if step+1 >= reclaimMaxSteps {
 				slog.Info("index space reclamation unfinished, will continue on the next deletion", "reason", "step limit", "max_steps", reclaimMaxSteps)
 				return

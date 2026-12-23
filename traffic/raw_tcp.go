@@ -137,11 +137,13 @@ func (t *Traffic) RecordRawTCPStream(rec RawTCPCapture, previewBytes int) (strin
 		durMs = 0
 	}
 
-	c2sPrev, c2sBlob := t.spillRawDir(rec.C2SData, previewBytes)
-	s2cPrev, s2cBlob := t.spillRawDir(rec.S2CData, previewBytes)
-
+	// Held before the blobs are written, so blob collection cannot remove one
+	// that has no reference yet.
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
+
+	c2sPrev, c2sBlob := t.spillRawDir(rec.C2SData, previewBytes)
+	s2cPrev, s2cBlob := t.spillRawDir(rec.S2CData, previewBytes)
 
 	id := t.newRawTCPStreamID(started)
 	trunc := 0
