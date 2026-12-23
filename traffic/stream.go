@@ -373,6 +373,7 @@ VALUES(?,?,?,?,?,NULL,NULL)`, id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), 
 	if err := tx.Commit(); err != nil {
 		return "", &recordError{"committing", err}
 	}
+	t.live[id] = true
 	return id, nil
 }
 
@@ -415,6 +416,12 @@ func (t *Traffic) persistStream(st *streamState, rows []streamRow) {
 
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
+	if found, err := t.Exists(st.id); err == nil && !found {
+		slog.Warn("stream was deleted while open; its further messages are not recorded", "exchange_id", st.id)
+		delete(t.live, st.id)
+		st.id = ""
+		return
+	}
 	// Sequence numbers and blob writes come first, as in record(): blob writes are
 	// filesystem work and must not sit inside the SQLite transaction. Holding wmu
 	// keeps gcBlobs from collecting a blob before its reference is committed.
@@ -504,6 +511,7 @@ func (t *Traffic) finishStream(st *streamState) {
 	}
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
+	delete(t.live, st.id)
 	if _, err := t.db.Exec(`UPDATE exchanges SET req_len=?, resp_len=? WHERE id=?`, st.reqBytes, st.respBytes, st.id); err != nil {
 		slog.Error("failed to record stream sizes", "exchange_id", st.id, "err", err)
 	}

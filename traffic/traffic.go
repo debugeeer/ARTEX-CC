@@ -226,10 +226,10 @@ const (
 	// autoVacuumIncremental is SQLite's numeric value for auto_vacuum=incremental.
 	autoVacuumIncremental = 2
 	// reclaimChunkPages bounds how much index space one locked step returns to the
-	// filesystem (pages are 4KiB, so ~32MB). Reclamation holds the write lock, and
+	// filesystem (pages are 4KiB, so ~4MB). Reclamation holds the write lock, and
 	// record() runs before go-mitmproxy replies to the client, so an unbounded
 	// pass would stall the very requests being recorded.
-	reclaimChunkPages = 8192
+	reclaimChunkPages = 1024
 	// reclaimMergePages bounds the full-text merge done alongside each chunk.
 	// Deleting from a contentless_delete index only writes tombstones; merging is
 	// what discards them, and left undone the index grows on every deletion.
@@ -243,7 +243,7 @@ const (
 	// reclaimMaxSteps backstops the loop. Both merging and incremental_vacuum are
 	// documented to stop making progress eventually, but a reclamation that cannot
 	// converge must give up rather than spin holding the write lock.
-	reclaimMaxSteps = 512
+	reclaimMaxSteps = 4096
 	// reclaimBudget caps one background reclamation. Deleting a busy host can free
 	// gigabytes, and the next deletion resumes wherever this one stopped.
 	reclaimBudget = 5 * time.Minute
@@ -342,11 +342,17 @@ type Traffic struct {
 	upstreamTLS sync.Map
 	tagKey      atomic.Pointer[[]byte]
 	requireTag  atomic.Bool
+	// live holds the exchanges whose WebSocket or SSE stream is still open,
+	// which Prune leaves alone however old they are. Guarded by wmu.
+	live map[string]bool
+	// swept is set once Prune has looked for body files a crash orphaned.
+	swept atomic.Bool
 	// snaps keeps the original of each request a rule rewrote until its
 	// exchange is recorded (rewrite_flow.go). Nil on the zero value.
 	snaps *snapTable
-	// sweeping tracks the snapshot sweeper, which runs until Close. It is kept
-	// apart from reaping, which only ever holds work that finishes on its own.
+	// sweeping tracks the snapshot sweeper and the retention loop, which run
+	// until Close. It is kept apart from reaping, which only ever holds work
+	// that finishes on its own.
 	sweeping sync.WaitGroup
 	// socks holds the opt-in SOCKS5 CONNECT listener when started via StartSOCKS5.
 	socksMu sync.Mutex
@@ -410,40 +416,12 @@ func Open(dir, addr string) (*Traffic, error) {
 		}
 	}
 	fsperm.TightenOnce(dir, filepath.Join(dir, "_index", permsMarker), "_ca")
-	// busy_timeout is a per-connection setting, so it belongs in the DSN rather
-	// than in a one-off Exec: the pool opens connections on demand, and an Exec
-	// only configures whichever one happened to serve it — leaving every other
-	// connection to fail instantly the moment a writer holds the database.
-	// The driver splits the DSN at the first '?', so a data directory containing
-	// one would silently name a different file; that path falls back to a bare
-	// DSN, where initIndex still applies the pragmas to its own connection.
-	index := filepath.Join(dir, "_index", "index.sqlite")
-	dsn := index
-	if !strings.ContainsRune(index, '?') {
-		dsn = "file:" + index + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
-	}
-	db, err := sql.Open("sqlite", dsn)
+	t, err := openIndex(dir)
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, ln: ln, db: db, closed: make(chan struct{}), snaps: newSnapTable()}
-	if t.wmu.f, err = openLock(filepath.Join(dir, "_index")); err != nil {
-		db.Close()
-		return nil, err
-	}
-	// Only owner-only directories: whoever can read one can lock it.
-	if t.wmu.gate, err = openLock(filepath.Join(dir, "_blobs", "sha256")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		db.Close()
-		return nil, err
-	}
-	if t.cmu.f, err = openLock(filepath.Join(dir, "_blobs")); err != nil {
-		db.Close()
-		return nil, err
-	}
-	if err := t.initIndex(); err != nil {
-		db.Close()
-		return nil, err
-	}
+	db := t.db
+	t.addr, t.ln = addr, ln
 	if t.fts {
 		t.ftsq = newFTSQueue(t)
 		t.ftsq.resume()
@@ -484,6 +462,58 @@ func Open(dir, addr string) (*Traffic, error) {
 	t.sweeping.Go(t.sweepSnapshots) // stops on t.closed; Close waits for it
 	slog.Info("traffic store opened", "dir", dir)
 	opened = true
+	return t, nil
+}
+
+// OpenStore opens the store that a serve with a proxy created under dir, to
+// prune it without running a proxy.
+func OpenStore(dir string) (*Traffic, error) {
+	if _, err := os.Stat(filepath.Join(dir, "_index", "index.sqlite")); err != nil {
+		return nil, err
+	}
+	return openIndex(dir)
+}
+
+func openIndex(dir string) (*Traffic, error) {
+	// busy_timeout is a per-connection setting, so it belongs in the DSN rather
+	// than in a one-off Exec: the pool opens connections on demand, and an Exec
+	// only configures whichever one happened to serve it — leaving every other
+	// connection to fail instantly the moment a writer holds the database.
+	// The driver splits the DSN at the first '?', so a data directory containing
+	// one would silently name a different file; that path falls back to a bare
+	// DSN, where initIndex still applies the pragmas to its own connection.
+	index := filepath.Join(dir, "_index", "index.sqlite")
+	dsn := index
+	if !strings.ContainsRune(index, '?') {
+		dsn = "file:" + index + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	t := &Traffic{dir: dir, db: db, closed: make(chan struct{}), snaps: newSnapTable(), live: map[string]bool{}}
+	if t.wmu.f, err = openLock(filepath.Join(dir, "_index")); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Only owner-only directories: whoever can read one can lock it.
+	if t.wmu.gate, err = openLock(filepath.Join(dir, "_blobs", "sha256")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		db.Close()
+		return nil, err
+	}
+	if t.cmu.f, err = openLock(filepath.Join(dir, "_blobs")); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// Another process may be recording: a write here between its read and its
+	// write would fail its transaction.
+	t.wmu.Lock()
+	err = t.initIndex()
+	t.wmu.Unlock()
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
 	return t, nil
 }
 
@@ -557,6 +587,15 @@ func (t *Traffic) initIndex() error {
 	}
 	if _, err := conn.ExecContext(ctx, ftsPendingSchema); err != nil {
 		return err
+	}
+	var pruning bool
+	if err := conn.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ex_fts_config WHERE k='automerge' AND v=0)`).Scan(&pruning); err != nil {
+		return err
+	}
+	if pruning {
+		if _, err := conn.ExecContext(ctx, `INSERT INTO ex_fts(ex_fts, rank) VALUES('automerge', ?)`, automergeDefault); err != nil {
+			return err
+		}
 	}
 	t.fts = true
 	return nil
@@ -971,8 +1010,8 @@ func (t *Traffic) Close() error {
 	if t.ln != nil {
 		_ = t.ln.Close()
 	}
+	t.sweeping.Wait() // a prune in it may start a reclamation
 	t.reaping.Wait()
-	t.sweeping.Wait()
 	if t.ftsq != nil {
 		t.ftsq.close()
 	}
@@ -2037,7 +2076,7 @@ func (t *Traffic) DeleteHostExcept(ctx context.Context, host string, cited Cited
 	}
 	t.reapStage(stageDir)
 	if n > 0 || streams > 0 {
-		t.reclaim()
+		t.reclaim(reclaimMergeSteps)
 		if err := t.gcBlobs(); err != nil {
 			return n, kept, streams, err
 		}
@@ -2575,7 +2614,7 @@ func (t *Traffic) RecoverHostDeleteStages(archiveCommitted func(int64, int64) (b
 		needsGC = true
 	}
 	if needsGC {
-		t.reclaim()
+		t.reclaim(reclaimMergeSteps)
 		if err := t.gcBlobs(); err != nil {
 			errs = append(errs, err)
 		}
@@ -2670,7 +2709,7 @@ func (s *HostDeleteStage) Commit() error {
 	// it now runs in the background, while collection below only needs them to be
 	// out of the live tree — which the staging rename already guaranteed.
 	s.traffic.reapStage(s.stageDir)
-	s.traffic.reclaim()
+	s.traffic.reclaim(reclaimMergeSteps)
 	var errs []error
 	if err := s.traffic.gcBlobs(); err != nil {
 		errs = append(errs, fmt.Errorf("reclaim traffic blob: %w", err))
@@ -2707,9 +2746,12 @@ func (t *Traffic) indexBytes() int64 {
 // it replies to the client, and so would stall the requests being recorded.
 // Safe to call with wmu held: the background pass simply waits for it.
 //
+// merges is how many full-text merges to do first, none for a prune, which has
+// already merged.
+//
 // Best-effort throughout. Failing to reclaim costs disk space, never
 // correctness, so errors are logged and the next deletion resumes the work.
-func (t *Traffic) reclaim() {
+func (t *Traffic) reclaim(merges int) {
 	if !t.reclaiming.CompareAndSwap(false, true) {
 		return // one pass at a time; a second would only contend for the lock
 	}
@@ -2727,7 +2769,6 @@ func (t *Traffic) reclaim() {
 		}
 		defer conn.Close()
 		deadline := time.Now().Add(reclaimBudget)
-		merges := reclaimMergeSteps
 		for step := 0; ; step++ {
 			t.wmu.Lock()
 			progressed, err := t.reclaimChunk(ctx, conn, &merges)
@@ -2762,6 +2803,10 @@ func (t *Traffic) reclaim() {
 		}
 	})
 }
+
+// WaitReclaimed returns once the space freed by earlier deletions has been
+// handed back. Close would give up on it instead.
+func (t *Traffic) WaitReclaimed() { t.reaping.Wait() }
 
 // reclaimChunk does one bounded step and reports whether it made progress, which
 // is what the caller loops on. merges carries the remaining full-text merge
