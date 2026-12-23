@@ -601,6 +601,9 @@ func assetToTools(a Asset) tools.Asset {
 	if a.URL != "" {
 		data["url"] = a.URL
 	}
+	if a.ServiceType != "" {
+		data["service_type"] = a.ServiceType
+	}
 	if a.ServiceName != "" {
 		data["service_name"] = a.ServiceName
 	}

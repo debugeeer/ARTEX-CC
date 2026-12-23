@@ -193,15 +193,15 @@ func TestBuildDSLWhere(t *testing.T) {
 		{
 			"technology exact",
 			"technology==Nginx",
-			"EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = $2)",
-			2,
+			"EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = $1)",
+			1,
 			false,
 		},
 		{
 			"technology not equal",
 			"technology!=Nginx",
-			"NOT EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = $2)",
-			2,
+			"NOT EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = $1)",
+			1,
 			false,
 		},
 		{

@@ -282,15 +282,15 @@ func (p *dslParser) parseComparison(field, op string) (string, error) {
 	}
 
 	if fieldLower == "technology" {
-		param := p.addParam("%" + value + "%")
 		switch op {
 		case "=":
+			param := p.addParam("%" + value + "%")
 			return "EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t ILIKE " + param + ")", nil
 		case "==":
-			param = p.addParam(value)
+			param := p.addParam(value)
 			return "EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = " + param + ")", nil
 		case "!=":
-			param = p.addParam(value)
+			param := p.addParam(value)
 			return "NOT EXISTS (SELECT 1 FROM unnest(technologies) t WHERE t = " + param + ")", nil
 		default:
 			return "", fmt.Errorf("operator %s not supported for technology", op)
