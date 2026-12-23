@@ -117,10 +117,7 @@ func TestSaveCredentialManualNoPassword(t *testing.T) {
 func TestSaveCredentialWithEncryptionKey(t *testing.T) {
 	t.Parallel()
 	s, mock := newRegexpMockStore(t)
-	s.credentialKey = make([]byte, 32)
-	for i := range s.credentialKey {
-		s.credentialKey[i] = byte(i)
-	}
+	s.credentialKeys.Current = make([]byte, 32)
 	ctx := context.Background()
 
 	mock.ExpectQuery("INSERT INTO task_credentials").
@@ -173,16 +170,11 @@ func TestListCredentialsWithDecryption(t *testing.T) {
 	for i := range key {
 		key[i] = byte(i)
 	}
-	s.credentialKey = key
+	s.credentialKeys.Current = key
 	ctx := context.Background()
 
-	encrypted, err := aesGCMEncrypt(key, "decrypted_pass")
-	if err != nil {
-		t.Fatalf("encrypt: %v", err)
-	}
-
 	rows := sqlmock.NewRows([]string{"id", "domain", "username", "password", "source", "note"}).
-		AddRow(int64(1), "app.example.com", "admin", "enc:"+encrypted, "agent", "")
+		AddRow(int64(1), "app.example.com", "admin", sealOldFormat(t, key, "decrypted_pass"), "agent", "")
 
 	mock.ExpectQuery("SELECT .+ FROM task_credentials").
 		WithArgs(int64(1)).
@@ -207,19 +199,13 @@ func TestCredentialPasswordsSkipsUnreadableRows(t *testing.T) {
 	for i := range key {
 		key[i] = byte(i)
 	}
-	s.credentialKey = key
-	good, err := aesGCMEncrypt(key, "decrypted_pass")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bad, err := aesGCMEncrypt(make([]byte, 32), "other_key_pass")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mock.ExpectQuery("SELECT password FROM task_credentials").
+	s.credentialKeys.Current = key
+	mock.ExpectQuery("SELECT domain, username, password FROM task_credentials").
 		WithArgs(int64(1)).
-		WillReturnRows(sqlmock.NewRows([]string{"password"}).
-			AddRow("enc:" + good).AddRow("enc:" + bad).AddRow("plain_pass"))
+		WillReturnRows(sqlmock.NewRows([]string{"domain", "username", "password"}).
+			AddRow("a.example.com", "u", sealOldFormat(t, key, "decrypted_pass")).
+			AddRow("b.example.com", "u", sealOldFormat(t, make([]byte, 32), "other_key_pass")).
+			AddRow("c.example.com", "u", "plain_pass"))
 
 	got, unreadable, err := s.CredentialPasswords(context.Background(), 1)
 	if err != nil {
@@ -233,9 +219,12 @@ func TestCredentialPasswordsSkipsUnreadableRows(t *testing.T) {
 func TestCredentialPasswordsWithoutKey(t *testing.T) {
 	t.Parallel()
 	s, mock := newRegexpMockStore(t)
-	mock.ExpectQuery("SELECT password FROM task_credentials").
+	mock.ExpectQuery("SELECT domain, username, password FROM task_credentials").
 		WithArgs(int64(1)).
-		WillReturnRows(sqlmock.NewRows([]string{"password"}).AddRow("enc:" + strings.Repeat("ab", 40)).AddRow("plain_pass").AddRow("enc:Saved1!"))
+		WillReturnRows(sqlmock.NewRows([]string{"domain", "username", "password"}).
+			AddRow("a.example.com", "u", "enc:"+strings.Repeat("ab", 40)).
+			AddRow("b.example.com", "u", "plain_pass").
+			AddRow("c.example.com", "u", "enc:Saved1!"))
 	got, unreadable, err := s.CredentialPasswords(context.Background(), 1)
 	if err != nil || len(got) != 2 || got[0] != "plain_pass" || got[1] != "enc:Saved1!" || unreadable != 1 {
 		t.Errorf("got %v, %d, %v", got, unreadable, err)
@@ -258,14 +247,8 @@ func TestSaveCredentialEscapesEncPrefixWithoutKey(t *testing.T) {
 func TestListCredentialsReportsUnreadableRows(t *testing.T) {
 	t.Parallel()
 	key := make([]byte, 32)
-	good, err := SealSecret(key, "decrypted_pass")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bad, err := SealSecret([]byte(strings.Repeat("k", 32)), "other_key_pass")
-	if err != nil {
-		t.Fatal(err)
-	}
+	good := sealOldFormat(t, key, "decrypted_pass")
+	bad := sealOldFormat(t, []byte(strings.Repeat("k", 32)), "other_key_pass")
 	for _, tc := range []struct {
 		name string
 		key  []byte
@@ -275,7 +258,7 @@ func TestListCredentialsReportsUnreadableRows(t *testing.T) {
 		{"no key", nil, []string{"", "", "enc:Saved1!", "enc:Escaped1!"}},
 	} {
 		s, mock := newRegexpMockStore(t)
-		s.credentialKey = tc.key
+		s.credentialKeys.Current = tc.key
 		rows := sqlmock.NewRows([]string{"id", "domain", "username", "password", "source", "note"})
 		for i, stored := range []string{good, bad, "enc:Saved1!", "enc:plain:enc:Escaped1!"} {
 			rows.AddRow(int64(i+1), "app.example.com", "admin", stored, "agent", "")

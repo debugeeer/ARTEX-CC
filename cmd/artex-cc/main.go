@@ -634,16 +634,13 @@ func cmdServe(args []string) {
 		os.Exit(1)
 	}
 
-	var credentialKey []byte
-	if keyHex := os.Getenv("ARTEX_CREDENTIAL_KEY"); keyHex != "" {
-		key, err := store.ParseCredentialKey(keyHex)
-		if err != nil {
-			slog.Error("invalid credential key", "err", err)
-			os.Exit(1)
-		}
-		s.SetCredentialKey(key)
-		credentialKey = key
-	} else {
+	credentialKeys, err := store.LoadCredentialKeys(os.Getenv)
+	if err != nil {
+		slog.Error("invalid credential key", "err", err)
+		os.Exit(1)
+	}
+	s.SetCredentialKeys(credentialKeys)
+	if credentialKeys.Current == nil {
 		slog.Warn("ARTEX_CREDENTIAL_KEY is not set; credentials will be stored in plaintext")
 	}
 
@@ -961,7 +958,7 @@ func cmdServe(args []string) {
 			}
 			runner.SetProxy(api.RunnerProxy{Env: execCfg.Env, TaggedURL: t.TaggedProxyAddr, Agent: agentProxy, Listeners: execCfg.Proxies})
 		}
-		accounts := api.NewClaudeAccounts(*dataDir, credentialKey)
+		accounts := api.NewClaudeAccounts(*dataDir, credentialKeys.Current)
 		loginOpt, stop, err := claudeLoginOption(*dataDir, *claudeBin, accounts, os.Getenv)
 		if err != nil {
 			slog.Error("setting up web UI sign-in failed", "err", err)

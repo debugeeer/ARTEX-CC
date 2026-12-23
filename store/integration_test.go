@@ -716,7 +716,7 @@ func TestCredentialsEncrypted(t *testing.T) {
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	s.SetCredentialKey(key)
+	s.SetCredentialKeys(CredentialKeys{Current: key})
 
 	_, err := s.SaveCredential(ctx, taskID, tools.CredentialInput{
 		Domain:   fmt.Sprintf("enc-test-%d.com", os.Getpid()),

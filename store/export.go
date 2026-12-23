@@ -400,7 +400,7 @@ func (s *Store) exportCredentials(ctx context.Context, taskID int64) ([]map[stri
 			"username": username,
 			"source":   source,
 		}
-		if plain, err := s.openPassword(password); err == nil {
+		if plain, _, err := s.openPassword(password, taskID, domain, username); err == nil {
 			m["password"] = plain
 		} else {
 			m["password_error"] = undecryptable(err)
@@ -945,7 +945,8 @@ func (s *Store) ImportEngagementData(ctx context.Context, data *tools.Engagement
 	for _, c := range data.Credentials {
 		// Never store a bundle's value as ciphertext: ARTEX_CREDENTIAL_KEY also
 		// seals other secrets, which reading the credential would decrypt.
-		password, err := s.sealPassword(exportMapString(c, "password"))
+		domain, username := DomainKey(exportMapString(c, "domain")), exportMapString(c, "username")
+		password, err := s.sealPassword(exportMapString(c, "password"), taskID, domain, username)
 		if err != nil {
 			return 0, 0, fmt.Errorf("encrypt credential: %w", err)
 		}
@@ -953,7 +954,7 @@ func (s *Store) ImportEngagementData(ctx context.Context, data *tools.Engagement
 			`INSERT INTO task_credentials(task_id, domain, username, password, source, note)
 			 VALUES ($1, $2, $3, $4, $5, $6)
 			 ON CONFLICT (task_id, domain, username) DO NOTHING`,
-			taskID, DomainKey(exportMapString(c, "domain")), exportMapString(c, "username"),
+			taskID, domain, username,
 			password, exportMapString(c, "source"), exportMapString(c, "note"),
 		); err != nil {
 			return 0, 0, fmt.Errorf("import credential: %w", err)

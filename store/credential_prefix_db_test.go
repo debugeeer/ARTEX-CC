@@ -31,7 +31,7 @@ func TestEncPrefixedPasswordsFromEveryWriterDB(t *testing.T) {
 	ctx := context.Background()
 	key := make([]byte, 32)
 	noKey := &Store{DB: db.DB}
-	withKey := &Store{DB: db.DB, credentialKey: key}
+	withKey := &Store{DB: db.DB, credentialKeys: CredentialKeys{Current: key}}
 	host := fmt.Sprintf("enc-prefix-%d.example.com", os.Getpid())
 	hexLike := "enc:" + strings.Repeat("ab", 40)
 
@@ -76,13 +76,10 @@ func TestSuppliedCiphertextIsNeverDecryptedDB(t *testing.T) {
 	db := testDB(t)
 	ctx := context.Background()
 	key := make([]byte, 32)
-	withKey := &Store{DB: db.DB, credentialKey: key}
+	withKey := &Store{DB: db.DB, credentialKeys: CredentialKeys{Current: key}}
 	host := fmt.Sprintf("supplied-ciphertext-%d.example.com", os.Getpid())
 	const secret = "sk-ant-api03-other-secret"
-	sealed, err := SealSecret(key, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
+	sealed := sealOldFormat(t, key, secret)
 
 	for name, writer := range map[string]*Store{"no key": {DB: db.DB}, "key": withKey} {
 		taskID, _, err := writer.ImportEngagementData(ctx, &tools.EngagementExport{
@@ -148,7 +145,7 @@ func TestExportMarksUndecryptablePasswordsDB(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	ctx := context.Background()
-	withKey := &Store{DB: db.DB, credentialKey: make([]byte, 32)}
+	withKey := &Store{DB: db.DB, credentialKeys: CredentialKeys{Current: make([]byte, 32)}}
 	host := fmt.Sprintf("undecryptable-%d.example.com", os.Getpid())
 	taskID, _, err := withKey.ImportEngagementData(ctx, &tools.EngagementExport{
 		Version:     1,
@@ -159,7 +156,7 @@ func TestExportMarksUndecryptablePasswordsDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, reader := range map[string]*Store{
-		"no key": {DB: db.DB}, "other key": {DB: db.DB, credentialKey: []byte(strings.Repeat("k", 32))},
+		"no key": {DB: db.DB}, "other key": {DB: db.DB, credentialKeys: CredentialKeys{Current: []byte(strings.Repeat("k", 32))}},
 	} {
 		export, err := reader.ExportEngagementData(ctx, taskID)
 		if err != nil {
@@ -171,6 +168,43 @@ func TestExportMarksUndecryptablePasswordsDB(t *testing.T) {
 		}
 		if raw, _ := json.Marshal(export); strings.Contains(string(raw), "enc:") {
 			t.Errorf("%s: export holds ciphertext: %s", name, raw)
+		}
+	}
+}
+
+func TestOpenPasswordStartingWithNewPrefix(t *testing.T) {
+	t.Parallel()
+	s := &Store{credentialKeys: CredentialKeys{Current: testKey(1)}}
+	open := func(stored string) (string, SecretState, error) {
+		return s.openPassword(stored, 1, "a.example.com", "admin")
+	}
+	for _, password := range []string{
+		"enc:v2:hello", "enc:v2:S3cret!", "enc:v2:abc:def", "enc:v2:0123456789abcdef0", "enc:v2:pass word", "enc:v2::",
+	} {
+		if got, state, err := open(password); err != nil || got != password || state != SecretPlaintext {
+			t.Errorf("%q, saved without a key by 0.14.2, reads as %q, %v, %v", password, got, state, err)
+		}
+	}
+	sealed, err := s.sealPassword("x", 1, "a.example.com", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := len(boundPrefix); n < len(sealed); n++ {
+		if got, _, err := open(sealed[:n]); err == nil {
+			t.Errorf("a value cut to %d of %d characters reads as %q", n, len(sealed), got)
+		}
+	}
+	for i := len(boundPrefix); i < len(sealed); i++ {
+		for _, c := range []string{"", "z", ":", "\n", strings.ToUpper(sealed[i : i+1])} {
+			altered := sealed[:i] + c + sealed[i+1:]
+			if got, _, err := open(altered); altered != sealed && err == nil {
+				t.Errorf("a value altered at %d reads as %q", i, got)
+			}
+		}
+	}
+	for _, altered := range []string{sealed + "\n", sealed + " ", sealed + "0", boundPrefix + strings.ToUpper(sealed[len(boundPrefix):])} {
+		if got, _, err := open(altered); err == nil {
+			t.Errorf("an altered value reads as %q", got)
 		}
 	}
 }

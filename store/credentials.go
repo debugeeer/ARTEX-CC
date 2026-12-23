@@ -43,7 +43,7 @@ func (s *Store) SaveCredential(ctx context.Context, taskID int64, cred tools.Cre
 	if password == "" && source == "agent" {
 		return 0, fmt.Errorf("agent-recorded credentials require a password")
 	}
-	stored, err := s.sealPassword(password)
+	stored, err := s.sealPassword(password, taskID, domain, username)
 	if err != nil {
 		return 0, fmt.Errorf("encrypt credential: %w", err)
 	}
@@ -62,35 +62,30 @@ func (s *Store) SaveCredential(ctx context.Context, taskID int64, cred tools.Cre
 	return id, err
 }
 
-// escapedPrefix marks a password stored without a key that itself starts with
-// "enc:". A sealed password is "enc:" and hex, so it never starts this way.
-const escapedPrefix = "enc:plain:"
+// oldSealedPassword matches a non-empty password encrypted through 0.14.2: the
+// hex of a 12-byte nonce, the ciphertext and a 16-byte tag.
+var oldSealedPassword = regexp.MustCompile(`^enc:[0-9a-f]{58,}$`)
 
-// sealedPassword matches what SealSecret returns for a non-empty password: the
-// hex of a 12-byte nonce, the ciphertext and a 16-byte tag. Any other value
-// starting with "enc:" is a password saved before escapedPrefix existed.
-var sealedPassword = regexp.MustCompile(`^enc:[0-9a-f]{58,}$`)
+// boundPassword matches an encrypted password, also one cut short or with a
+// character changed after "enc:v2:": the start of a key id, a whole key id and
+// its colon, or a run of hex as long as the shortest sealed value. Any other
+// value with that prefix is a password 0.14.2 or earlier saved without a key.
+var boundPassword = regexp.MustCompile(`(?is)^enc:v2:([0-9a-f]{0,16}$|[0-9a-f]{16}:|.*[0-9a-f]{58})`)
 
-func (s *Store) sealPassword(password string) (string, error) {
-	switch {
-	case password == "":
+func (s *Store) sealPassword(password string, taskID int64, domain, username string) (string, error) {
+	if password == "" {
 		return "", nil
-	case s.credentialKey != nil:
-		return SealSecret(s.credentialKey, password)
-	case strings.HasPrefix(password, "enc:"):
-		return escapedPrefix + password, nil
 	}
-	return password, nil
+	return s.credentialKeys.Seal(password, passwordPlace(taskID, domain, username))
 }
 
-func (s *Store) openPassword(stored string) (string, error) {
-	if plain, ok := strings.CutPrefix(stored, escapedPrefix); ok {
-		return plain, nil
+func (s *Store) openPassword(stored string, taskID int64, domain, username string) (string, SecretState, error) {
+	if strings.HasPrefix(stored, "enc:") && !strings.HasPrefix(stored, escapedPrefix) &&
+		!oldSealedPassword.MatchString(stored) && !boundPassword.MatchString(stored) {
+		// A password saved without a key before escapedPrefix existed.
+		return stored, SecretPlaintext, nil
 	}
-	if !sealedPassword.MatchString(stored) {
-		return stored, nil
-	}
-	return OpenSecret(s.credentialKey, stored)
+	return s.credentialKeys.Open(stored, passwordPlace(taskID, domain, username))
 }
 
 func undecryptable(err error) string { return "cannot be decrypted: " + err.Error() }
@@ -111,7 +106,7 @@ func (s *Store) ListCredentials(ctx context.Context, taskID int64) ([]tools.Cred
 		if err := rows.Scan(&c.ID, &c.Domain, &c.Username, &c.Password, &c.Source, &c.Note); err != nil {
 			return nil, err
 		}
-		if c.Password, err = s.openPassword(c.Password); err != nil {
+		if c.Password, _, err = s.openPassword(c.Password, taskID, c.Domain, c.Username); err != nil {
 			c.PasswordError = undecryptable(err)
 		}
 		out = append(out, c)
@@ -125,7 +120,7 @@ func (s *Store) ListCredentials(ctx context.Context, taskID int64) ([]tools.Cred
 // whole list.
 func (s *Store) CredentialPasswords(ctx context.Context, taskID int64) ([]string, int, error) {
 	rows, err := s.QueryContext(ctx,
-		`SELECT password FROM task_credentials WHERE task_id = $1 AND password <> '' ORDER BY id`, taskID)
+		`SELECT domain, username, password FROM task_credentials WHERE task_id = $1 AND password <> '' ORDER BY id`, taskID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -133,11 +128,11 @@ func (s *Store) CredentialPasswords(ctx context.Context, taskID int64) ([]string
 	var out []string
 	unreadable := 0
 	for rows.Next() {
-		var p string
-		if err := rows.Scan(&p); err != nil {
+		var domain, username, password string
+		if err := rows.Scan(&domain, &username, &password); err != nil {
 			return nil, 0, err
 		}
-		plain, err := s.openPassword(p)
+		plain, _, err := s.openPassword(password, taskID, domain, username)
 		if err != nil {
 			unreadable++
 			continue
@@ -187,7 +182,7 @@ func (s *Store) saveAssetURLCredential(ctx context.Context, tx *sql.Tx, taskID i
 	if !ok {
 		return nil
 	}
-	stored, err := s.sealPassword(password)
+	stored, err := s.sealPassword(password, taskID, domain, username)
 	if err != nil {
 		return fmt.Errorf("encrypt credential: %w", err)
 	}

@@ -23,19 +23,6 @@ func TestClose(t *testing.T) {
 	}
 }
 
-func TestSetCredentialKey(t *testing.T) {
-	t.Parallel()
-	s := &Store{}
-	key := make([]byte, 32)
-	s.SetCredentialKey(key)
-	if s.credentialKey == nil {
-		t.Fatal("credentialKey should be set")
-	}
-	if len(s.credentialKey) != 32 {
-		t.Fatalf("credentialKey length = %d, want 32", len(s.credentialKey))
-	}
-}
-
 func TestApplyMigrations_AllNew(t *testing.T) {
 	t.Parallel()
 	db, mock, err := sqlmock.New()
