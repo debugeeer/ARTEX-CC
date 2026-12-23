@@ -19,3 +19,9 @@ func interruptProcessGroup(cmd *exec.Cmd) error {
 func fileOwner(os.FileInfo) (int, bool) {
 	return 0, false
 }
+
+// keepModeAndOwner flushes f to disk: on Windows it inherits its access from
+// the directory, as old did.
+func keepModeAndOwner(f *os.File, _ os.FileInfo) error {
+	return f.Sync()
+}

@@ -131,6 +131,12 @@ func (s *ClaudeAccounts) Get(id string) (ClaudeAccount, error) {
 		return a, fmt.Errorf("claude account %s: %w", id, err)
 	}
 	a.ID = id
+	if a.Kind == ClaudeAccountAPIKey {
+		// A rekey encrypts the key without touching the metadata.
+		if key, err := os.ReadFile(filepath.Join(s.Dir(id), claudeAccountKeyFile)); err == nil { //nolint:gosec // id matched claudeAccountIDRe
+			a.KeyEncrypted = strings.HasPrefix(string(key), "enc:")
+		}
+	}
 	return a, nil
 }
 
@@ -222,13 +228,25 @@ func (s *ClaudeAccounts) save(a ClaudeAccount) error {
 	return writeFileAtomic(filepath.Join(s.Dir(a.ID), claudeAccountMetaFile), data)
 }
 
+const tempSuffix = ".tmp-"
+
 // writeFileAtomic writes path 0600 through a temporary file in its directory.
 func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	return replaceFile(path, data, nil)
+}
+
+// replaceFile is writeFileAtomic keeping the mode and owner of old, the file
+// it replaces, when that is not nil.
+func replaceFile(path string, data []byte, old os.FileInfo) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+tempSuffix+"*")
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	_, err = f.Write(data)
+	if err == nil && old != nil {
+		err = keepModeAndOwner(f, old)
+	}
+	if err != nil {
 		f.Close()
 		os.Remove(f.Name()) //nolint:gosec // the temporary file created above
 		return err
@@ -236,6 +254,16 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := f.Close(); err != nil {
 		os.Remove(f.Name()) //nolint:gosec // the temporary file created above
 		return err
+	}
+	if old != nil {
+		now, err := os.Lstat(path) //nolint:gosec // path is in an account directory with a validated id
+		if err == nil && !os.SameFile(now, old) {
+			err = errors.New("it changed meanwhile; run the command again")
+		}
+		if err != nil {
+			os.Remove(f.Name()) //nolint:gosec // the temporary file created above
+			return err
+		}
 	}
 	if err := os.Rename(f.Name(), path); err != nil { //nolint:gosec // path is in an account directory with a validated id
 		os.Remove(f.Name()) //nolint:gosec // the temporary file created above
@@ -297,6 +325,123 @@ func (s *ClaudeAccounts) apiKey(id string) (string, error) {
 		return "", fmt.Errorf("claude account %s: decrypt API key: %w", id, err)
 	}
 	return key, nil
+}
+
+// StoredAPIKeys returns the accounts' API keys as they are stored, leaving
+// out any it cannot read.
+func (s *ClaudeAccounts) StoredAPIKeys() ([]string, error) {
+	ids, err := s.dirIDs()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, id := range ids {
+		if data, err := os.ReadFile(filepath.Join(s.Dir(id), claudeAccountKeyFile)); err == nil { //nolint:gosec // id matched claudeAccountIDRe
+			out = append(out, strings.TrimSpace(string(data)))
+		}
+	}
+	return out, nil
+}
+
+// dirIDs lists the account directories, also those whose metadata is damaged.
+func (s *ClaudeAccounts) dirIDs() ([]string, error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if !validClaudeAccountID(e.Name()) {
+			continue
+		}
+		// One that cannot be read is kept, so that a rekey reports it.
+		if info, err := os.Stat(s.Dir(e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) || err == nil && info.IsDir() {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids, nil
+}
+
+// RekeyAPIKeys does for the accounts' API keys what Store.RekeyCredentials
+// does for passwords, replacing each file atomically.
+func (s *ClaudeAccounts) RekeyAPIKeys(copied map[string]bool, dryRun bool) (store.RekeyResult, error) {
+	var res store.RekeyResult
+	ids, err := s.dirIDs()
+	if err != nil {
+		return res, err
+	}
+	for _, id := range ids {
+		state, err := s.rekeyAPIKey(id, copied, dryRun)
+		if err == nil {
+			res.Count(state)
+			continue
+		}
+		// Without a key it is a login account, or was removed meanwhile.
+		if _, statErr := os.Lstat(filepath.Join(s.Dir(id), claudeAccountKeyFile)); !errors.Is(statErr, os.ErrNotExist) {
+			res.Problems = append(res.Problems, fmt.Sprintf("API key of Claude account %s: %v", id, err))
+		}
+	}
+	return res, nil
+}
+
+// removeKeyLeftovers removes the temporary files an interrupted rekey left,
+// so no copy of the key outlives the next rotation.
+func (s *ClaudeAccounts) removeKeyLeftovers(id string) error {
+	entries, err := os.ReadDir(s.Dir(id))
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), claudeAccountKeyFile+tempSuffix) {
+			if err := os.Remove(filepath.Join(s.Dir(id), e.Name())); err != nil { //nolint:gosec // id matched claudeAccountIDRe
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *ClaudeAccounts) rekeyAPIKey(id string, copied map[string]bool, dryRun bool) (store.SecretState, error) {
+	path := filepath.Join(s.Dir(id), claudeAccountKeyFile)
+	info, err := os.Lstat(path)
+	if err != nil {
+		return 0, err
+	}
+	if !info.Mode().IsRegular() {
+		return 0, fmt.Errorf("%s is not a regular file", path)
+	}
+	if !dryRun {
+		if err := s.removeKeyLeftovers(id); err != nil {
+			return 0, err
+		}
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // id matched claudeAccountIDRe
+	if err != nil {
+		return 0, err
+	}
+	stored := strings.TrimSpace(string(data))
+	if stored == "" {
+		return 0, fmt.Errorf("%s is empty", path)
+	}
+	place := store.ClaudeAPIKeyPlace(id)
+	key, state, err := s.keys.Open(stored, place)
+	if err != nil {
+		return 0, err
+	}
+	if copied[stored] {
+		return 0, store.ErrCopiedSecret
+	}
+	if state == store.SecretCurrent || dryRun {
+		return state, nil
+	}
+	sealed, err := s.keys.Seal(key, place)
+	if err != nil {
+		return 0, err
+	}
+	return state, replaceFile(path, []byte(sealed), info)
 }
 
 func (s *ClaudeAccounts) Remove(id string) error {
