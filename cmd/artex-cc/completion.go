@@ -28,7 +28,7 @@ const bashCompletion = `_artex_cc() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    commands="serve init health tools identity web-info wrapup claude-account version completion help"
+    commands="serve init health tools identity web-info wrapup claude-account credentials version completion help"
 
     if [[ ${COMP_CWORD} -eq 1 ]]; then
         COMPREPLY=( $(compgen -W "${commands}" -- "${cur}") )
@@ -105,6 +105,13 @@ const bashCompletion = `_artex_cc() {
                     ;;
             esac
             ;;
+        credentials)
+            if [[ ${COMP_CWORD} -eq 2 ]]; then
+                COMPREPLY=( $(compgen -W "rekey" -- "${cur}") )
+                return 0
+            fi
+            COMPREPLY=( $(compgen -W "--pg --data --dry-run" -- "${cur}") )
+            ;;
         completion)
             COMPREPLY=( $(compgen -W "bash zsh fish" -- "${cur}") )
             ;;
@@ -127,6 +134,7 @@ _artex_cc() {
         'web-info:Show the web UI URL and how to log in'
         'wrapup:Send a usage-limit wrap-up signal'
         'claude-account:Add, list, check or remove Claude accounts'
+        'credentials:Re-encrypt stored passwords and API keys'
         'version:Print version'
         'completion:Generate shell completion script'
         'help:Show usage information'
@@ -252,6 +260,19 @@ _artex_cc() {
                             ;;
                     esac
                     ;;
+                credentials)
+                    _arguments -C \
+                        '1:credentials command:((rekey\:"Encrypt every stored secret with ARTEX_CREDENTIAL_KEY"))' \
+                        '*::arg:->credentials_args'
+                    case $words[1] in
+                        rekey)
+                            _arguments \
+                                '--pg[PostgreSQL connection string]:dsn:' \
+                                '--data[Data directory]:dir:_files -/' \
+                                '--dry-run[Count without changing anything]'
+                            ;;
+                    esac
+                    ;;
                 completion)
                     _arguments '1:shell:(bash zsh fish)'
                     ;;
@@ -334,6 +355,12 @@ complete -c artex-cc -n '__fish_seen_subcommand_from claude-account; and __fish_
 complete -c artex-cc -n '__fish_seen_subcommand_from claude-account; and __fish_seen_subcommand_from add' -l sso -d 'Sign in with SSO'
 complete -c artex-cc -n '__fish_seen_subcommand_from claude-account; and __fish_seen_subcommand_from add' -l api-key -d 'Store a Console API key read from stdin'
 complete -c artex-cc -n '__fish_seen_subcommand_from claude-account; and __fish_seen_subcommand_from list' -l json -d 'Print JSON'
+
+complete -c artex-cc -n '__fish_use_subcommand' -a credentials -d 'Re-encrypt stored passwords and API keys'
+complete -c artex-cc -n '__fish_seen_subcommand_from credentials; and not __fish_seen_subcommand_from rekey' -a rekey -d 'Encrypt every stored secret with ARTEX_CREDENTIAL_KEY'
+complete -c artex-cc -n '__fish_seen_subcommand_from credentials; and __fish_seen_subcommand_from rekey' -l pg -d 'PostgreSQL connection string' -r
+complete -c artex-cc -n '__fish_seen_subcommand_from credentials; and __fish_seen_subcommand_from rekey' -l data -d 'Data directory' -r -F
+complete -c artex-cc -n '__fish_seen_subcommand_from credentials; and __fish_seen_subcommand_from rekey' -l dry-run -d 'Count without changing anything'
 
 complete -c artex-cc -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'
 `
