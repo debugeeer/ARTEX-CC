@@ -158,6 +158,8 @@ Each variable is a fallback for the matching flag; a flag on the command line wi
 | `ARTEX_AUDIT_RETENTION_TARGET`, `ARTEX_AUDIT_RETENTION_AGENT`, `ARTEX_AUDIT_RETENTION_ANTHROPIC` | | Retention for one stream, overriding `ARTEX_AUDIT_RETENTION` | `ARTEX_AUDIT_RETENTION` |
 | `ARTEX_AUDIT_RETENTION_BYTES` | | Size cap per stream, in bytes or with a `KiB`, `MiB` or `GiB` suffix: the oldest rotated files are deleted while a stream's files, the active one included, exceed it. `0` sets no cap | `0` |
 | `ARTEX_AUDIT_RETENTION_BYTES_TARGET`, `ARTEX_AUDIT_RETENTION_BYTES_AGENT`, `ARTEX_AUDIT_RETENTION_BYTES_ANTHROPIC` | | Size cap for one stream, overriding `ARTEX_AUDIT_RETENTION_BYTES` | `ARTEX_AUDIT_RETENTION_BYTES` |
+| `ARTEX_TRAFFIC_RETENTION` | | How long recorded traffic is kept before `serve --proxy` deletes it: exchanges not cited as evidence, raw TCP streams and the Anthropic store. The same durations as `ARTEX_AUDIT_RETENTION`, such as `30d`; `0` keeps it forever. An invalid value stops `serve`. See [Traffic retention](#traffic-retention) | `0` |
+| `ARTEX_TRAFFIC_RETENTION_ANTHROPIC` | | Retention for the Anthropic store, overriding `ARTEX_TRAFFIC_RETENTION` | `ARTEX_TRAFFIC_RETENTION` |
 | `ARTEX_CLAUDE_BIN` | `--claude-bin` | Path to the `claude` CLI used by the web UI chat | `claude` |
 | `ARTEX_PLUGIN_DIR` | `--plugin-dir` | Plugin directory | `~/.artex/plugins` |
 | `ARTEX_PUBLIC_URL` | | Web UI URL the `serve --web` startup banner and `web-info` show, for a server reached through a published port or another name | the listen address |
@@ -208,6 +210,33 @@ docker compose restart postgres
 docker compose restart artex
 ```
 
+## `traffic purge` flags
+
+`traffic purge` deletes the traffic recorded before a date, with the keep rules of [traffic retention](#traffic-retention), for example when an engagement's contract says how long after the report its data may be kept. It deletes at once, without asking: run it with `--dry-run` first. It can run while `serve` does, and should run as the same user; in Docker, run `docker compose exec artex artex-cc traffic purge --data /app/data --before DATE`.
+
+It cannot see which WebSocket and SSE streams a running `serve` still has open. One that has been idle since before the date is deleted, and what it carries later is not recorded; `serve` logs a warning.
+
+| Flag | Purpose | Default |
+|------|---------|---------|
+| `--before DATE` | Delete what was recorded before this time. A date such as `2026-01-31` means midnight UTC at its start, so that day is kept; an RFC 3339 time such as `2026-01-31T18:00:00-05:00` names its own zone. A time in the future is refused | none, required |
+| `--dry-run` | Print the counts without deleting anything | off |
+| `--pg DSN` | PostgreSQL connection string (or `ARTEX_PG`) | none, required |
+| `--data DIR` | Data directory of the `serve` that recorded the traffic | `.` |
+| `--audit-dir DIR` | Audit log directory, when `serve` uses another than the default (or `ARTEX_AUDIT_DIR`) | `<data>/audit` |
+
+```sh
+artex-cc traffic purge --data ./pentest --before 2026-01-31 --dry-run
+```
+
+```text
+Traffic recorded before 2026-01-31T00:00:00Z
+Exchanges:         would delete 5120, kept 9
+TCP streams:       would delete 14
+Anthropic records: would delete 2210, in 12 daily files
+```
+
+It exits 2 on bad flags and 1 on any other failure. Like `wrapup signal`, it refuses a database that a `serve` or `init` of the same version has not migrated.
+
 ## Data directory
 
 The data directory holds `.artex.json`, the identity, claim label, audit digest and proxy tag keys (`identity.key`, `owner-label.key`, `audit-hmac.key`, `proxy-tag.key`), captured traffic and the proxy CA under `traffic/`, Claude Code's own API traffic under `traffic-anthropic/`, copies of the proxy CA for agents' tools (`runner-proxy-ca.pem` and `runner-proxy-ca-bundle.pem`), saved evidence under `evidence/`, the [audit log](#audit-log) under `audit/` (unless `--audit-dir` moves it), and with `--web` the web UI's state (`auth.json`, `setup-token.json` until a password is set, `mcp-token`, `mcp-config.json`, conversations, settings, chat conversations' MCP and shell files under `chat-mcp/` with the executor ids they were given in `chat-mcp/exec-ids.json`, their hook tokens under `runner-hooks/` and workspaces under `chat-workspaces/`, the [workspace](/docs/web-ui/) under `workspace/`, and [Claude accounts](#claude-accounts) under `claude-accounts/`). In Docker it also holds `proxy-auth`, the generated proxy credentials.
@@ -247,6 +276,8 @@ With `--socks5`, every TCP stream the [SOCKS5 listener](#socks5-listener) relays
 **Rotation.** A file rotates before a write would take it past 100 MiB, and on the first write of a new UTC day. Rotation renames the file, for example `target.jsonl` to `target.jsonl.20261128T100000Z`, and opens a new `target.jsonl`; files are never truncated or copied. Rotated names do not match `*.jsonl`, so a shipper watching that glob does not read a generation twice. The generation just rotated stays uncompressed so a shipper can finish reading it; older generations are gzipped (`target.jsonl.20261128T100000Z.gz`).
 
 **Retention.** At startup and every hour, `serve` deletes each stream's rotated files whose rotation time is older than the stream's retention (`ARTEX_AUDIT_RETENTION`, default `7d`, or `ARTEX_AUDIT_RETENTION_<STREAM>`), then, with a size cap set (`ARTEX_AUDIT_RETENTION_BYTES` or `ARTEX_AUDIT_RETENTION_BYTES_<STREAM>`), the oldest remaining ones while the stream's files, the active one included, are over the cap. The active `.jsonl` file is never deleted, so a stream can stay over a cap smaller than one file until it rotates. Retention `0` keeps rotated files forever. A pass that deletes anything writes an `artex.audit_pruned` record to that stream with `artex.audit_pruned.files`, `artex.audit_pruned.bytes` and `artex.audit_pruned.oldest_kept`, the time of the oldest record still on disk, so a gap in an archive is explained rather than silent. Retention covers only ARTEX's local files: a log shipper, SIEM or other backend that receives the records applies its own retention, and records it already holds are unaffected. No MCP tool can change retention or delete audit files.
+
+The same record, with `artex.audit_pruned.store`, reports what [traffic retention](#traffic-retention) and `traffic purge` deleted.
 
 **Permissions.** The directory is created `0750` and the files `0640`, owned by the user `serve` runs as and that user's primary group (`root` in the Docker image). A sidecar shipper reads them as the same user or as a member of that group. A data directory ARTEX created is `0711`, so a group member can reach `<data>/audit` by its path; under a data directory that is `0700`, set `--audit-dir` outside it.
 
@@ -380,6 +411,31 @@ By default the proxy forwards requests as fast as the client sends them, so one 
 Every request through the proxy waits for its host's budget, with a little jitter: each request inside an intercepted HTTPS tunnel and each plain-HTTP request, and a passthrough tunnel once per connection, since its requests are not visible. That covers chat agents' shell commands, which route through the proxy, and `traffic_replay`. The proxy applies the rate and jitter only: it does not limit how many requests are in flight or retry `429` and `503`. A request waits at most 30 seconds. When a host's queue is longer than that, the request is held for the full 30 seconds and then goes out unpaced without using the host's budget, and the proxy logs it. The `enrich_*` HTTP probe is paced the same way and is also limited to the in-flight counts in the table, per host and across all hosts. It backs off on `429` and `503`, and retries a bodiless `GET`, `HEAD` or `OPTIONS` after a `429` or `503`, up to the count in the table; a bot-mitigation challenge or a `Retry-After` longer than the profile's backoff cap is not retried. Spellings of one host share its budget: case, a trailing dot, IDNA, IPv4-mapped IPv6 and default ports, and a passthrough tunnel to port 443 shares it with the intercepted HTTPS requests to that host. Each minute the log shows the requests per host that were paced.
 
 A [SOCKS5](#socks5-listener) connection waits for its host's budget once, like a passthrough tunnel, and shares it with HTTPS to that host when its port is 443. Pacing does not apply to traffic that bypasses the proxy and the SOCKS5 listener, such as raw `nmap` scans or a command that clears the proxy variables.
+
+### Traffic retention
+
+Recorded traffic is kept forever unless `ARTEX_TRAFFIC_RETENTION` is set. With it, `serve --proxy` deletes older traffic at startup and every hour. A `serve` without `--proxy` deletes none; [`traffic purge`](#traffic-purge-flags) does so by hand.
+
+**What is deleted.**
+
+- Exchanges older than the limit, with their bodies. A WebSocket or SSE exchange is as old as its last message.
+- Raw TCP streams that closed before the limit. Findings cannot cite a stream yet, so none is kept.
+- Files of the Anthropic store, one per UTC day, once the whole day is older than the limit. A record can therefore outlive the limit by up to a day. `ARTEX_TRAFFIC_RETENTION_ANTHROPIC` sets a limit of its own, and `0` there keeps them.
+
+**What is kept,** whatever its age, in every engagement of the database:
+
+- Exchanges bound to a finding in any role, dismissed and merged findings included.
+- Exchanges a fact was verified against with `bind_fact_traffic`, which covers the goals those facts prove.
+- Exchanges whose id appears in a coverage entry or its history, in a finding's text or the note of its binding, in a graph node (facts, intents, hints and goals), in a target change's note or backup, in a credential's note, in the reason of a scope entry, or in an engagement constraint.
+- WebSocket and SSE exchanges still open in this `serve`.
+
+An id that appears only in the activity log, the audit log, an asset's extra fields or a saved evidence file does not count: bind the exchange to a finding or a fact to keep it.
+
+`traffic_clear` keeps the same exchanges, open streams excepted. An exchange bound while a prune runs is kept. If the bind comes too late it fails and says that the exchange was not found, and if another process holds the store for more than five seconds it fails and says to try again; a bind that succeeds never names a deleted exchange.
+
+Nothing is deleted when the database cannot be read, or when it does not hold the engagement of `.artex.json`, since what is cited is then unknown: `serve` logs `traffic retention deleted nothing` and tries again an hour later. That check cannot tell apart two databases whose engagements have the same ids, so keep one database per data directory. Several data directories may share a database.
+
+A pass that deletes anything writes an `artex.audit_pruned` record with the counts to `target.jsonl`, and one to `anthropic.jsonl` for the Anthropic store. Freed space goes back to the filesystem in the background. A traffic index created by an early version cannot shrink; `serve` warns about it at startup, and the space is reused.
 
 ### SOCKS5 listener
 

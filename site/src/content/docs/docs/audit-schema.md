@@ -19,7 +19,7 @@ Every record carries these fields:
 | `body` | string | Short summary; for an alert, the reason. Never request or response content |
 | `log.record.uid` | string | ULID, unique per record, for deduplication when a shipper delivers twice |
 | `artex.seq` | integer | Sequence number, see [Gap detection](#gap-detection) |
-| `artex.schema_version` | string | `MAJOR.MINOR`, currently `1.0` |
+| `artex.schema_version` | string | `MAJOR.MINOR`, currently `1.1` |
 | `artex.stream` | string | `target`, `agent` or `anthropic` |
 | `service.name` | string | `artex-cc` |
 | `service.version` | string | The ARTEX release that wrote the record |
@@ -41,7 +41,9 @@ Attribution fields come in pairs, `artex.attribution.<field>_source` (where the 
 | `artex.alert` | any | `security_rule.name`, `security_rule.description`, `security_rule.category`, `artex.alert.severity` | `artex.alert.count`, `artex.alert.first_seen`, `artex.alert.last_seen`, `artex.identity`, `artex.attribution.identity_trust`, `artex.registered_domain`, `artex.subject_event_id`, `artex.exchange_id`, `artex.alert.correlation`, `artex.alert.related_event_ids`, `artex.alert.distinct_hosts`, `artex.alert.sample_hosts`, and the detector's own fields, see below |
 | `artex.heartbeat` | any | `artex.heartbeat.interval_s`, `.uptime_s`, `.events_total`, `.dropped_total`, `.write_errors_total` | |
 | `artex.audit_config` | any | `artex.audit_config.hash`, `.retention_s`, `.max_bytes` | |
-| `artex.audit_pruned` | any | `artex.audit_pruned.files`, `.bytes` | `artex.audit_pruned.oldest_kept` |
+| `artex.audit_pruned` | any | `artex.audit_pruned.files`, `.bytes` | `artex.audit_pruned.oldest_kept`; for a recorded traffic store, `artex.audit_pruned.store` (`traffic` or `anthropic`), `.before`, and `.records` or `.body_files`, `artex.traffic.deleted`, `artex.traffic.kept`, `artex.traffic.deleted_tcp_streams` |
+
+Without `artex.audit_pruned.store`, an `artex.audit_pruned` record is about rotated audit files. With it, the record is about [recorded traffic](/docs/configuration/#traffic-retention) older than `artex.audit_pruned.before`: `traffic` counts exchanges and TCP streams, with `body_files` and `bytes` for the large bodies stored in files of their own, often 0, and no `files`; `anthropic` counts `records` in `files` daily files. New in `1.1`.
 
 "Often present" lists the fields the schema does not require, even where every current emitter sets them: `artex.http`, `artex.tunnel` and `artex.tool_call` records always carry `artex.attribution.identity_trust` today, as do `artex.tcp` records.
 
@@ -99,6 +101,8 @@ A **major** version (`v2`, with a new `v2.json`) is any change that could break 
 - making a present field optional, or no longer setting it on an event that set it,
 - removing an event or an enumerated value,
 - changing how alert severities map onto the record's severity, or how `artex.seq` counts.
+
+One exception: `1.0` required `artex.audit_pruned.files`, at least 1, on every `artex.audit_pruned` record. Since `1.1` a record whose `artex.audit_pruned.store` is `traffic` leaves it out, since it deletes no audit files, so the `1.0` schema rejects that record. Validate against the current `v1.json`.
 
 Consumers should ignore keys, events and enumerated values they do not know, which is what lets minor versions ship without coordination.
 
