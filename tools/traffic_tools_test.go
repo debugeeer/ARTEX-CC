@@ -593,6 +593,35 @@ func TestTrafficClearKeepsEvidenceAndLogs(t *testing.T) {
 	}
 }
 
+func (m *clearMockStore) DatabaseID(context.Context) (string, error) { return "B", nil }
+
+func TestTrafficClearRefusesAnotherDatabase(t *testing.T) {
+	t.Parallel()
+	for recorded, refused := range map[string]bool{"": false, "B": false, "A": true} {
+		tr := openClearTraffic(t)
+		if recorded != "" {
+			if _, err := tr.SetDatabase(recorded, "old on h:1"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		store := &clearMockStore{}
+		reg := NewRegistry()
+		auditor := &recordingAuditor{}
+		RegisterTrafficTools(reg, tr, store, 1, 1, auditor)
+		tool, _ := reg.Lookup("traffic_clear")
+		r, err := tool.Run(context.Background(), json.RawMessage(`{"host": "app.example.com"}`))
+		if err != nil || r.IsError != refused || refused && !strings.Contains(r.Content, "belongs to database old on h:1 (id A)") {
+			t.Errorf("recorded %q: %v, %v; want refused %v", recorded, r.Content, err, refused)
+		}
+		if ok, _ := tr.Exists("evidence-1"); ok != refused {
+			t.Errorf("recorded %q: exchange left %v; want %v", recorded, ok, refused)
+		}
+		if len(auditor.events) != 1 || len(store.logged) != 1 || store.logged[0].IsError != refused {
+			t.Errorf("recorded %q: %d audit events, activity %+v; want the call in both", recorded, len(auditor.events), store.logged)
+		}
+	}
+}
+
 func TestTrafficClearReportsTCPStreams(t *testing.T) {
 	t.Parallel()
 	tr := openClearTraffic(t)

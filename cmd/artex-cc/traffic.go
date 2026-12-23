@@ -24,37 +24,105 @@ import (
 const citationTimeout = 30 * time.Second
 
 type citationStore interface {
+	DatabaseID(ctx context.Context) (string, error)
 	GetEngagement(ctx context.Context, id int64) (*tools.EngagementDetail, error)
-	ListEngagements(ctx context.Context) ([]tools.EngagementSummary, error)
 	CitedTraffic(ctx context.Context) ([]string, error)
 }
 
-// citedTraffic reads what cites the traffic of a data directory. It fails for
-// a database the data directory's engagement is not in: its findings would
-// cite none of this traffic, and everything would look deletable.
-func citedTraffic(s citationStore, eng config.EngagementConfig) traffic.CitedFunc {
-	return func(ctx context.Context) ([]string, error) {
-		ctx, cancel := context.WithTimeout(ctx, citationTimeout)
-		defer cancel()
-		if eng.TaskID > 0 {
-			found, err := s.GetEngagement(ctx, eng.TaskID)
-			if err != nil {
-				return nil, err
-			}
-			if found == nil || found.ExplorationID != eng.ExplorationID {
-				return nil, fmt.Errorf("engagement %d of .artex.json is not in this database; check that ARTEX_PG (or --pg) names the database this traffic was recorded with", eng.TaskID)
-			}
-		} else {
-			all, err := s.ListEngagements(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if len(all) == 0 {
-				return nil, errors.New("this database has no engagement; check that ARTEX_PG (or --pg) names the database this traffic was recorded with")
-			}
-		}
-		return s.CitedTraffic(ctx)
+// trafficDatabase ties a data directory's traffic to the one database whose
+// findings cite it. In any other, nothing cites this traffic and all of it
+// would look deletable.
+type trafficDatabase struct {
+	store   citationStore
+	traffic *traffic.Traffic
+	eng     config.EngagementConfig
+	dataDir string
+	name    string // of the database, for messages
+}
+
+func (d trafficDatabase) checkEngagement(ctx context.Context) error {
+	found, err := d.store.GetEngagement(ctx, d.eng.TaskID)
+	if err != nil {
+		return err
 	}
+	if found == nil || found.ExplorationID != d.eng.ExplorationID {
+		return fmt.Errorf("engagement %d of .artex.json is not in database %s; check ARTEX_PG or --pg", d.eng.TaskID, d.name)
+	}
+	return nil
+}
+
+// pair records the database with traffic that has none recorded, once the
+// engagement of .artex.json is found in it, and reports whether this run may
+// prune.
+func (d trafficDatabase) pair(ctx context.Context) (prune bool, err error) {
+	recorded, _, err := d.traffic.Database()
+	if err != nil {
+		return false, err
+	}
+	if recorded == "" {
+		if d.eng.TaskID <= 0 {
+			return false, fmt.Errorf("no engagement in %s: run artex-cc init there", d.dataDir)
+		}
+		if err := d.checkEngagement(ctx); err != nil {
+			return false, err
+		}
+	}
+	id, err := d.store.DatabaseID(ctx)
+	if err != nil {
+		return false, err
+	}
+	unconfirmed, err := d.traffic.SetDatabase(id, d.name)
+	if err != nil {
+		return false, err
+	}
+	recorded, name, err := d.traffic.Database()
+	if err != nil {
+		return false, err
+	}
+	if unconfirmed {
+		slog.Warn("recorded the database this traffic belongs to: check that it is the right one. Nothing is pruned in this run; with ARTEX_TRAFFIC_RETENTION set, later runs delete old traffic that nothing in this database cites", "database", name, "id", recorded)
+		return false, nil
+	}
+	slog.Info("this traffic belongs to a database", "database", name, "id", recorded)
+	return true, nil
+}
+
+// startRetention prunes for the rest of this run, unless the database was only
+// just recorded or is not known.
+func (d trafficDatabase) startRetention(ctx context.Context, r traffic.Retention) {
+	prune, err := d.pair(ctx)
+	if err != nil {
+		slog.Warn("the database this traffic belongs to is not known, so retention is off for this run", "err", err)
+	}
+	if prune {
+		d.traffic.StartRetention(r, d.cited)
+		slog.Info("traffic retention", "traffic", r.Traffic, "anthropic", r.Anthropic)
+	}
+}
+
+func (d trafficDatabase) cited(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, citationTimeout)
+	defer cancel()
+	recorded, _, err := d.traffic.Database()
+	if err != nil {
+		return nil, err
+	}
+	if recorded == "" {
+		return nil, fmt.Errorf("the traffic in %s has no database recorded; start artex-cc serve --proxy there once, with the database its engagement is in", d.dataDir)
+	}
+	id, err := d.store.DatabaseID(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.traffic.CheckDatabase(id, d.name); err != nil {
+		return nil, err
+	}
+	if d.eng.TaskID > 0 {
+		if err := d.checkEngagement(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return d.store.CitedTraffic(ctx)
 }
 
 func cmdTraffic(args []string) {
@@ -154,6 +222,10 @@ func purgeTraffic(ctx context.Context, before time.Time, dryRun bool, dsn, dataD
 		return fmt.Errorf("open traffic store: %w", err)
 	}
 	defer t.Close()
+	cited := trafficDatabase{s, t, eng, dataDir, store.DSNDatabase(dsn)}.cited
+	if _, err := cited(ctx); err != nil {
+		return fmt.Errorf("nothing was deleted: %w", err)
+	}
 	if !dryRun {
 		log, err := openAuditLog(resolveAuditDir(auditDir, dataDir), audit.DefaultHeartbeat, eng.TaskID)
 		if err != nil {
@@ -163,10 +235,6 @@ func purgeTraffic(ctx context.Context, before time.Time, dryRun bool, dsn, dataD
 		t.SetAudit(log)
 	}
 
-	cited := citedTraffic(s, eng)
-	if _, err := cited(ctx); err != nil {
-		return fmt.Errorf("nothing was deleted, since what is cited is unknown: %w", err)
-	}
 	verb := "deleted"
 	if dryRun {
 		verb = "would delete"

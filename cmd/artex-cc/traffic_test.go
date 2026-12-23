@@ -37,46 +37,116 @@ func TestParseBefore(t *testing.T) {
 }
 
 type fakeCitations struct {
+	id   string
 	eng  *tools.EngagementDetail
-	all  []tools.EngagementSummary
 	err  error
 	read bool
 }
+
+func (f *fakeCitations) DatabaseID(context.Context) (string, error) { return f.id, nil }
 
 func (f *fakeCitations) GetEngagement(context.Context, int64) (*tools.EngagementDetail, error) {
 	return f.eng, f.err
 }
 
-func (f *fakeCitations) ListEngagements(context.Context) ([]tools.EngagementSummary, error) {
-	return f.all, f.err
-}
-
 func (f *fakeCitations) CitedTraffic(context.Context) ([]string, error) {
 	f.read = true
-	return []string{}, nil
+	return []string{"x"}, nil
 }
 
-func TestCitedTrafficRefusesAnotherDatabase(t *testing.T) {
-	here := config.EngagementConfig{TaskID: 3, ExplorationID: 4}
-	match := &tools.EngagementDetail{EngagementSummary: tools.EngagementSummary{ID: 3, ExplorationID: 4}}
-	other := &tools.EngagementDetail{EngagementSummary: tools.EngagementSummary{ID: 3, ExplorationID: 9}}
+func TestTrafficDatabase(t *testing.T) {
+	here := config.EngagementConfig{TaskID: 1, ExplorationID: 1}
+	detail := func(exploration int64) *tools.EngagementDetail {
+		return &tools.EngagementDetail{EngagementSummary: tools.EngagementSummary{ID: 1, ExplorationID: exploration}}
+	}
 	for _, c := range []struct {
-		name string
-		s    fakeCitations
-		eng  config.EngagementConfig
-		ok   bool
+		name     string
+		recorded string
+		s        fakeCitations
+		eng      config.EngagementConfig
+		paired   string // the id recorded after pair
+		want     string // the error of cited, empty when it reads
 	}{
-		{"same engagement", fakeCitations{eng: match}, here, true},
-		{"no such engagement", fakeCitations{}, here, false},
-		{"another engagement under the id", fakeCitations{eng: other}, here, false},
-		{"database down", fakeCitations{err: errors.New("down")}, here, false},
-		{"no config, engagements exist", fakeCitations{all: make([]tools.EngagementSummary, 1)}, config.EngagementConfig{}, true},
-		{"no config, empty database", fakeCitations{}, config.EngagementConfig{}, false},
+		{"first start", "", fakeCitations{id: "A", eng: detail(1)}, here, "A", ""},
+		{"first start, engagement missing", "", fakeCitations{id: "A"}, here, "", "no database recorded"},
+		{"first start, another exploration", "", fakeCitations{id: "A", eng: detail(9)}, here, "", "no database recorded"},
+		{"first start, no .artex.json", "", fakeCitations{id: "A", eng: detail(1)}, config.EngagementConfig{}, "", "no database recorded"},
+		{"same database", "A", fakeCitations{id: "A", eng: detail(1)}, here, "A", ""},
+		{"same database, no .artex.json", "A", fakeCitations{id: "A"}, config.EngagementConfig{}, "A", ""},
+		{"same database, engagement gone", "A", fakeCitations{id: "A"}, here, "A", "not in database"},
+		{"same database, unreadable", "A", fakeCitations{id: "A", err: errors.New("down")}, here, "A", "down"},
+		{"other database with the same engagement ids", "A", fakeCitations{id: "B", eng: detail(1)}, here, "A", "belongs to database old on h:1 (id A), not to new on h:2 (id B)"},
+		{"other database, no .artex.json", "A", fakeCitations{id: "B", eng: detail(1)}, config.EngagementConfig{}, "A", "(id B)"},
 	} {
-		got, err := citedTraffic(&c.s, c.eng)(t.Context())
-		if (err == nil) != c.ok || c.s.read != c.ok || c.ok && got == nil {
-			t.Errorf("%s: %v, %v, citations read %v", c.name, got, err, c.s.read)
+		t.Run(c.name, func(t *testing.T) {
+			tr, err := traffic.Open(t.TempDir(), "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { tr.Close() })
+			if c.recorded != "" {
+				if _, err := tr.SetDatabase(c.recorded, "old on h:1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			db := trafficDatabase{&c.s, tr, c.eng, "dir", "new on h:2"}
+			if prune, err := db.pair(t.Context()); prune != (c.paired != "") || (err == nil) != prune {
+				t.Errorf("pair = %v, %v", prune, err)
+			}
+			if id, _, err := tr.Database(); err != nil || id != c.paired {
+				t.Errorf("recorded %q, %v; want %q", id, err, c.paired)
+			}
+			_, err = db.cited(t.Context())
+			if c.want == "" && (err != nil || !c.s.read) || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want) || c.s.read) {
+				t.Errorf("cited: %v, citations read %v; want error %q", err, c.s.read, c.want)
+			}
+		})
+	}
+}
+
+// The first run on existing traffic records a database nobody has confirmed.
+// Neither it nor a run started beside it may prune; the next one does.
+func TestRetentionHoldsOffAfterRecordingDatabase(t *testing.T) {
+	dir := t.TempDir()
+	eng := config.EngagementConfig{TaskID: 1, ExplorationID: 1}
+	s := &fakeCitations{id: "A", eng: &tools.EngagementDetail{EngagementSummary: tools.EngagementSummary{ID: 1, ExplorationID: 1}}}
+	start := func() *traffic.Traffic {
+		t.Helper()
+		tr, err := traffic.Open(dir, "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
 		}
+		t.Cleanup(func() { tr.Close() })
+		if n, err := tr.Count(); err != nil {
+			t.Fatal(err)
+		} else if n == 0 {
+			if _, err := tr.DB().Exec(`INSERT INTO exchanges(id,ts,host,path) VALUES('old',1,'h','')`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		trafficDatabase{s, tr, eng, dir, "db"}.startRetention(t.Context(), traffic.Retention{Traffic: time.Hour})
+		return tr
+	}
+	pruned := func(tr *traffic.Traffic, wait time.Duration) bool {
+		t.Helper()
+		for deadline := time.Now().Add(wait); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if found, err := tr.Exists("old"); err != nil {
+				t.Fatal(err)
+			} else if !found {
+				return true
+			}
+		}
+		return false
+	}
+	first := start()
+	second := start()
+	if pruned(first, 500*time.Millisecond) {
+		t.Fatal("pruned in the run that recorded the database, or one started beside it")
+	}
+	first.Close()
+	second.Close()
+	if third := start(); !pruned(third, 5*time.Second) {
+		t.Error("the next run did not prune")
 	}
 }
 
@@ -172,6 +242,17 @@ func TestTrafficPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if code, _, errOut := purge(); code != 1 || !strings.Contains(errOut, "no database recorded") {
+		t.Errorf("unpaired: code %d, %q", code, errOut)
+	}
+	if id, _, err := tr.Database(); err != nil || id != "" {
+		t.Errorf("purge recorded database %q, %v", id, err)
+	}
+	pairing := trafficDatabase{s, tr, config.EngagementConfig{TaskID: taskID, ExplorationID: expID}, dir, store.DSNDatabase(dsn)}
+	if _, err := pairing.pair(ctx); err != nil {
+		t.Fatal(err)
+	}
+
 	report := func(verb string) string {
 		return "Traffic recorded before 2026-01-02T00:00:00Z\n" +
 			"Exchanges:         " + verb + " 1, kept 2\n" +
@@ -208,7 +289,7 @@ func TestTrafficPurge(t *testing.T) {
 	if err := config.SaveEngagement(dir, config.EngagementConfig{TaskID: taskID, ExplorationID: otherExp}); err != nil {
 		t.Fatal(err)
 	}
-	if code, _, errOut := purge(); code != 1 || !strings.Contains(errOut, "not in this database") {
-		t.Errorf("other database: code %d, %q", code, errOut)
+	if code, _, errOut := purge(); code != 1 || !strings.Contains(errOut, "not in database") {
+		t.Errorf("other engagement: code %d, %q", code, errOut)
 	}
 }

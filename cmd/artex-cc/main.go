@@ -855,8 +855,7 @@ func cmdServe(args []string) {
 			slog.Error("routing executors through the recording proxy failed", "err", err)
 			os.Exit(1)
 		}
-		t.StartRetention(retention, citedTraffic(s, engCfg))
-		slog.Info("traffic retention", "traffic", retention.Traffic, "anthropic", retention.Anthropic)
+		trafficDatabase{s, t, engCfg, *dataDir, store.DSNDatabase(dsn)}.startRetention(ctx, retention)
 		go runProxy(t.Start, &proxyFailed, cancel)
 		slog.Info("recording proxy started", "addr", t.Addr(), "ca_cert", t.CACertPath())
 	}

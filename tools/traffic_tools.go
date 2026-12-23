@@ -582,7 +582,16 @@ func makeTrafficClear(t *traffic.Traffic, store Store, explorationID int64, audi
 			if host == "" {
 				return errResult("host is required"), nil
 			}
-			n, kept, streams, err := t.DeleteHostExcept(ctx, host, store.CitedTraffic)
+			n, kept, streams, err := t.DeleteHostExcept(ctx, host, func(ctx context.Context) ([]string, error) {
+				id, err := store.DatabaseID(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if err := t.CheckDatabase(id, "the one this server uses"); err != nil {
+					return nil, err
+				}
+				return store.CitedTraffic(ctx)
+			})
 			logTrafficClear(ctx, store, explorationID, host, n, kept, streams, err)
 			auditTrafficClear(ctx, auditor, host, n, kept, streams, err)
 			if err != nil {

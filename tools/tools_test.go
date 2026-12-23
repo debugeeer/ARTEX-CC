@@ -317,6 +317,8 @@ func (m *mockStore) LiveFinding(_ context.Context, _, findingID int64) (int64, e
 func (m *mockStore) ListFindingTrafficByFinding(_ context.Context, _ []int64) (map[int64][]TrafficBinding, error) {
 	return nil, nil
 }
+func (m *mockStore) DatabaseID(_ context.Context) (string, error) { return "", nil }
+
 func (m *mockStore) CitedTraffic(_ context.Context) ([]string, error) {
 	return nil, nil
 }

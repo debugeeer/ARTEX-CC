@@ -88,6 +88,13 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 	return s, nil
 }
 
+// DatabaseID returns the random id the database got when it was migrated.
+func (s *Store) DatabaseID(ctx context.Context) (string, error) {
+	var id string
+	err := s.QueryRowContext(ctx, `SELECT id::text FROM database_id`).Scan(&id)
+	return id, err
+}
+
 func (s *Store) Close() error { return s.DB.Close() }
 
 func (s *Store) SetCredentialKey(key []byte) { s.credentialKey = key }

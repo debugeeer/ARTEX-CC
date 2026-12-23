@@ -235,7 +235,7 @@ TCP streams:       would delete 14
 Anthropic records: would delete 2210, in 12 daily files
 ```
 
-It exits 2 on bad flags and 1 on any other failure. Like `wrapup signal`, it refuses a database that a `serve` or `init` of the same version has not migrated.
+It exits 2 on bad flags and 1 on any other failure. It refuses a database other than [the one the traffic belongs to](#traffic-retention). Like `wrapup signal`, it refuses a database that a `serve` or `init` of the same version has not migrated.
 
 ## Data directory
 
@@ -433,7 +433,13 @@ An id that appears only in the activity log, the audit log, an asset's extra fie
 
 `traffic_clear` keeps the same exchanges, open streams excepted. An exchange bound while a prune runs is kept. If the bind comes too late it fails and says that the exchange was not found, and if another process holds the store for more than five seconds it fails and says to try again; a bind that succeeds never names a deleted exchange.
 
-Nothing is deleted when the database cannot be read, or when it does not hold the engagement of `.artex.json`, since what is cited is then unknown: `serve` logs `traffic retention deleted nothing` and tries again an hour later. That check cannot tell apart two databases whose engagements have the same ids, so keep one database per data directory. Several data directories may share a database.
+Nothing is deleted when the database cannot be read or is not the one this traffic belongs to, since what is cited is then unknown: `serve` logs `traffic retention deleted nothing` and tries again an hour later, and `traffic purge` exits 1.
+
+**Which database.** Every database has a random id. `serve --proxy` writes the id and name of its database to `<data>/traffic/database-id` the first time it runs there with a database that holds the engagement of `.artex.json`. From then on, retention and `traffic purge` refuse any other database and name both. A data directory without that file, because it was last used by an earlier version or was never set up with `init`, is refused too: start `serve --proxy` on it once. If the directory already holds traffic, that run logs a warning naming the database it recorded and deletes nothing, and neither does another `serve` started beside it. Check the name before you start `serve` again or run `traffic purge`: from the next start on, retention deletes what that database does not cite. If it is the wrong one, stop `serve`, delete the file and start again with the right database. `traffic_clear` refuses another database than the recorded one too, and works as before where none is recorded. Several data directories may share a database.
+
+- A dump and restore keeps the id, so a database moved to another server or name still matches. So does a copy, such as one made with `createdb -T`: a purge against the wrong copy is not refused, and deletes traffic that only the other copy cites. Give a copy that is to live on its own a new id with `UPDATE database_id SET id = gen_random_uuid();`, run in the copy.
+- An older backup of the right database has the same id and cannot be told from it. After restoring one, turn retention off until the missing findings are back: traffic that only newer findings cite would be deleted.
+- To use a data directory with a new database on purpose, stop `serve`, delete `<data>/traffic/database-id`, run `artex-cc init` with the new database and start `serve --proxy`. Traffic that only the old database cites is no longer kept.
 
 A pass that deletes anything writes an `artex.audit_pruned` record with the counts to `target.jsonl`, and one to `anthropic.jsonl` for the Anthropic store. Freed space goes back to the filesystem in the background. A traffic index created by an early version cannot shrink; `serve` warns about it at startup, and the space is reused.
 

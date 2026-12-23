@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"net"
 	"regexp"
 	"slices"
@@ -35,6 +36,16 @@ func RedactDSN(dsn string) string {
 		}
 	}
 	return urlPasswordParam.ReplaceAllString(dsn, "${1}"+redactedPassword)
+}
+
+// DSNDatabase names the database a PostgreSQL connection string connects to,
+// without the user or password.
+func DSNDatabase(dsn string) string {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return "unknown"
+	}
+	return fmt.Sprintf("%s on %s", cfg.Database, net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))))
 }
 
 // DSNEndpoints lists the host:port of every server a PostgreSQL connection

@@ -342,6 +342,9 @@ type Traffic struct {
 	upstreamTLS sync.Map
 	tagKey      atomic.Pointer[[]byte]
 	requireTag  atomic.Bool
+	// recorded is the database-id file, open and locked in the run that wrote
+	// it for existing traffic (database.go).
+	recorded *os.File
 	// live holds the exchanges whose WebSocket or SSE stream is still open,
 	// which Prune leaves alone however old they are. Guarded by wmu.
 	live map[string]bool
@@ -1014,6 +1017,9 @@ func (t *Traffic) Close() error {
 	t.reaping.Wait()
 	if t.ftsq != nil {
 		t.ftsq.close()
+	}
+	if t.recorded != nil {
+		_ = t.recorded.Close()
 	}
 	t.wmu.close()
 	t.cmu.close()

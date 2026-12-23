@@ -94,6 +94,8 @@ type Store interface {
 	// fact or other record in any engagement relies on. Whatever deletes
 	// traffic must keep these.
 	CitedTraffic(ctx context.Context) ([]string, error)
+	// DatabaseID returns the random id of the database.
+	DatabaseID(ctx context.Context) (string, error)
 	FindingTrafficCount(ctx context.Context, findingID int64) (int, error)
 
 	// Finding-evidence bindings: the output of a capture_command_output run
