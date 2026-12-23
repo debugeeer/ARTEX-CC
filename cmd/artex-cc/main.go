@@ -958,7 +958,7 @@ func cmdServe(args []string) {
 			}
 			runner.SetProxy(api.RunnerProxy{Env: execCfg.Env, TaggedURL: t.TaggedProxyAddr, Agent: agentProxy, Listeners: execCfg.Proxies})
 		}
-		accounts := api.NewClaudeAccounts(*dataDir, credentialKeys.Current)
+		accounts := api.NewClaudeAccounts(*dataDir, credentialKeys)
 		loginOpt, stop, err := claudeLoginOption(*dataDir, *claudeBin, accounts, os.Getenv)
 		if err != nil {
 			slog.Error("setting up web UI sign-in failed", "err", err)

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 )
 
 const fakeLoginState = "fake-state"
@@ -87,7 +89,7 @@ func fakeClaudeLoginBin(t *testing.T) string {
 
 func newTestLoginRunner(t *testing.T, relay bool) (*ClaudeLoginRunner, *ClaudeAccounts) {
 	t.Helper()
-	accounts := NewClaudeAccounts(t.TempDir(), nil)
+	accounts := NewClaudeAccounts(t.TempDir(), store.CredentialKeys{})
 	r := NewClaudeLoginRunner(accounts, fakeClaudeLoginBin(t), relay)
 	t.Cleanup(r.Close)
 	return r, accounts

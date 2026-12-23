@@ -102,14 +102,11 @@ func (f claudeAccountFlags) open(getenv func(string) string) (*api.ClaudeAccount
 	if err := requireDataDir(*f.dataDir); err != nil {
 		return nil, err
 	}
-	var key []byte
-	if hex := getenv("ARTEX_CREDENTIAL_KEY"); hex != "" {
-		var err error
-		if key, err = store.ParseCredentialKey(hex); err != nil {
-			return nil, err
-		}
+	keys, err := store.LoadCredentialKeys(getenv)
+	if err != nil {
+		return nil, err
 	}
-	return api.NewClaudeAccounts(*f.dataDir, key), nil
+	return api.NewClaudeAccounts(*f.dataDir, keys), nil
 }
 
 func claudeAccountAdd(args []string, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer) int {

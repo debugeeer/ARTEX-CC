@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 )
 
 func fileMode(t *testing.T, path string) os.FileMode {
@@ -20,7 +22,7 @@ func fileMode(t *testing.T, path string) os.FileMode {
 }
 
 func TestClaudeAccountsCreateListRemove(t *testing.T) {
-	s := NewClaudeAccounts(t.TempDir(), nil)
+	s := NewClaudeAccounts(t.TempDir(), store.CredentialKeys{})
 	if list, err := s.List(); err != nil || len(list) != 0 {
 		t.Fatalf("empty list = %v, %v", list, err)
 	}
@@ -90,7 +92,7 @@ func TestClaudeAccountsAPIKey(t *testing.T) {
 	}{{"encrypted", testCredentialKey()}, {"plaintext", nil}} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			s := NewClaudeAccounts(dir, tc.key)
+			s := NewClaudeAccounts(dir, store.CredentialKeys{Current: tc.key})
 			a, err := s.Create("console", ClaudeAccountAPIKey)
 			if err != nil {
 				t.Fatal(err)
@@ -122,13 +124,35 @@ func TestClaudeAccountsAPIKey(t *testing.T) {
 				t.Errorf("env = %v", env)
 			}
 			if tc.key != nil {
-				if _, err := NewClaudeAccounts(dir, nil).Environ(nil, a.ID); err == nil {
+				if _, err := NewClaudeAccounts(dir, store.CredentialKeys{}).Environ(nil, a.ID); err == nil {
 					t.Error("an encrypted key opened without ARTEX_CREDENTIAL_KEY")
+				}
+				b, err := s.Create("other", ClaudeAccountAPIKey)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(s.Dir(b.ID), claudeAccountKeyFile), raw, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if env, err := s.Environ(nil, b.ID); err == nil {
+					t.Errorf("a key file copied to another account opened: %v", env)
+				}
+				const writtenBy0142 = "enc:1be7cb318aa64ac0ae0d2d496e81f04232a1600b6f19bbd27352e86534679f9c4d4ace0c523506c472790f96c898"
+				if err := os.WriteFile(filepath.Join(s.Dir(b.ID), claudeAccountKeyFile), []byte(writtenBy0142), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if env, err := s.Environ(nil, b.ID); err != nil || !slices.Contains(env, "ANTHROPIC_API_KEY=sk-ant-api03-v0142") {
+					t.Errorf("env with a key 0.14.2 encrypted = %v, %v", env, err)
+				}
+				rotated := store.CredentialKeys{Current: make([]byte, 32), Previous: tc.key}
+				env, err := NewClaudeAccounts(dir, rotated).Environ(nil, a.ID)
+				if err != nil || !slices.Contains(env, "ANTHROPIC_API_KEY=sk-ant-api03-secret") {
+					t.Errorf("env with the previous key = %v, %v", env, err)
 				}
 			}
 		})
 	}
-	s := NewClaudeAccounts(t.TempDir(), nil)
+	s := NewClaudeAccounts(t.TempDir(), store.CredentialKeys{})
 	login, _ := s.Create("login", ClaudeAccountLogin)
 	if err := s.SetAPIKey(login.ID, "sk-ant-x"); err == nil {
 		t.Error("stored a key on a login account")
@@ -145,7 +169,7 @@ func TestClaudeAccountsAPIKey(t *testing.T) {
 }
 
 func TestClaudeAccountsEnviron(t *testing.T) {
-	s := NewClaudeAccounts(t.TempDir(), nil)
+	s := NewClaudeAccounts(t.TempDir(), store.CredentialKeys{})
 	a, err := s.Create("work", ClaudeAccountLogin)
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +223,7 @@ echo '{"loggedIn":true,"authMethod":"claude.ai","email":"op@example.com","orgNam
 `)
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:8788")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-oauth")
-	s := NewClaudeAccounts(t.TempDir(), nil)
+	s := NewClaudeAccounts(t.TempDir(), store.CredentialKeys{})
 	a, _ := s.Create("work", ClaudeAccountLogin)
 	got, err := s.CheckStatus(context.Background(), bin, a.ID)
 	if err != nil {
@@ -243,7 +267,7 @@ func TestRunnerUsesConversationAccount(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	os.Unsetenv("CLAUDE_CONFIG_DIR")
 
-	accounts := NewClaudeAccounts(dataDir, testCredentialKey())
+	accounts := NewClaudeAccounts(dataDir, store.CredentialKeys{Current: testCredentialKey()})
 	acct, err := accounts.Create("console", ClaudeAccountAPIKey)
 	if err != nil {
 		t.Fatal(err)

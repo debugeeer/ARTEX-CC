@@ -58,29 +58,6 @@ func aesGCMDecrypt(key []byte, cipherHex string, additionalData []byte) (string,
 	return string(plain), nil
 }
 
-// SealSecret encrypts a secret kept outside the database the way stored
-// credentials are encrypted: "enc:" and the hex AES-256-GCM sealed value.
-func SealSecret(key []byte, plaintext string) (string, error) {
-	enc, err := aesGCMEncrypt(key, plaintext, nil)
-	if err != nil {
-		return "", err
-	}
-	return "enc:" + enc, nil
-}
-
-// OpenSecret reverses SealSecret. A value without the "enc:" prefix was
-// stored in plaintext, without a key, and is returned as it is.
-func OpenSecret(key []byte, stored string) (string, error) {
-	sealed, ok := strings.CutPrefix(stored, "enc:")
-	if !ok {
-		return stored, nil
-	}
-	if key == nil {
-		return "", errors.New("the secret is encrypted and ARTEX_CREDENTIAL_KEY is not set")
-	}
-	return aesGCMDecrypt(key, sealed, nil)
-}
-
 const (
 	// boundPrefix starts a secret encrypted for one place: the prefix, the id
 	// of its key, a colon and the hex AES-256-GCM sealed value.
@@ -247,8 +224,4 @@ func (k CredentialKeys) openBound(stored, place string) (string, SecretState, er
 		return "", 0, errors.New("it was encrypted for another place, or damaged")
 	}
 	return secret, state, nil
-}
-
-func ParseCredentialKey(hexKey string) ([]byte, error) {
-	return parseCredentialKey("ARTEX_CREDENTIAL_KEY", hexKey)
 }

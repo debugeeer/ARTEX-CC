@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/api"
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 )
 
 func TestClaudeLoginOption(t *testing.T) {
@@ -26,7 +27,7 @@ func TestClaudeLoginOption(t *testing.T) {
 		{map[string]string{"ARTEX_CONTAINER": "1", "ARTEX_CLAUDE_LOGIN_URL": "http://127.0.0.1:1"}, api.ClaudeLoginSidecar, ""},
 	} {
 		dir := t.TempDir()
-		opt, stop, err := claudeLoginOption(dir, "", api.NewClaudeAccounts(dir, nil), func(k string) string { return tc.env[k] })
+		opt, stop, err := claudeLoginOption(dir, "", api.NewClaudeAccounts(dir, store.CredentialKeys{}), func(k string) string { return tc.env[k] })
 		if err != nil {
 			t.Fatalf("%v: %v", tc.env, err)
 		}

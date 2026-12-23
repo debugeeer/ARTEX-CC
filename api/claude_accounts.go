@@ -66,23 +66,23 @@ type ClaudeAccount struct {
 // writes its login, settings and transcripts there; ARTEX writes only its
 // metadata and, for an api_key account, the key.
 type ClaudeAccounts struct {
-	dir string
-	key []byte
-	mu  sync.Mutex
+	dir  string
+	keys store.CredentialKeys
+	mu   sync.Mutex
 }
 
-// NewClaudeAccounts opens the accounts of dataDir. key, when set, encrypts
-// API keys as ARTEX_CREDENTIAL_KEY encrypts stored credentials.
-func NewClaudeAccounts(dataDir string, key []byte) *ClaudeAccounts {
+// NewClaudeAccounts opens the accounts of dataDir. keys encrypt API keys as
+// they do stored credentials.
+func NewClaudeAccounts(dataDir string, keys store.CredentialKeys) *ClaudeAccounts {
 	if abs, err := filepath.Abs(dataDir); err == nil {
 		dataDir = abs
 	}
-	return &ClaudeAccounts{dir: filepath.Join(dataDir, ClaudeAccountsDir), key: key}
+	return &ClaudeAccounts{dir: filepath.Join(dataDir, ClaudeAccountsDir), keys: keys}
 }
 
 // Encrypted reports whether new API keys are stored encrypted.
 func (s *ClaudeAccounts) Encrypted() bool {
-	return s.key != nil
+	return s.keys.Current != nil
 }
 
 // Dir is account id's CLAUDE_CONFIG_DIR.
@@ -273,16 +273,14 @@ func (s *ClaudeAccounts) SetAPIKey(id, key string) error {
 	if a.Kind != ClaudeAccountAPIKey {
 		return fmt.Errorf("claude account %s is not an api_key account", id)
 	}
-	stored := key
-	if s.key != nil {
-		if stored, err = store.SealSecret(s.key, key); err != nil {
-			return fmt.Errorf("encrypt API key: %w", err)
-		}
+	stored, err := s.keys.Seal(key, store.ClaudeAPIKeyPlace(id))
+	if err != nil {
+		return fmt.Errorf("encrypt API key: %w", err)
 	}
 	if err := writeFileAtomic(filepath.Join(s.Dir(id), claudeAccountKeyFile), []byte(stored)); err != nil {
 		return err
 	}
-	a.KeyEncrypted = s.key != nil
+	a.KeyEncrypted = s.Encrypted()
 	return s.save(a)
 }
 
@@ -294,7 +292,7 @@ func (s *ClaudeAccounts) apiKey(id string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	key, err := store.OpenSecret(s.key, strings.TrimSpace(string(data)))
+	key, _, err := s.keys.Open(strings.TrimSpace(string(data)), store.ClaudeAPIKeyPlace(id))
 	if err != nil {
 		return "", fmt.Errorf("claude account %s: decrypt API key: %w", id, err)
 	}

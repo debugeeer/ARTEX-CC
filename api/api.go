@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
 	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
@@ -130,9 +131,9 @@ func WithClaudeBin(path string) Option {
 	return func(a *API) { a.claudeBin = path }
 }
 
-func New(store tools.Store, t *traffic.Traffic, taskID, explorationID int64, opts ...Option) *API {
+func New(s tools.Store, t *traffic.Traffic, taskID, explorationID int64, opts ...Option) *API {
 	a := &API{
-		store:         store,
+		store:         s,
 		traffic:       t,
 		taskID:        taskID,
 		explorationID: explorationID,
@@ -148,7 +149,7 @@ func New(store tools.Store, t *traffic.Traffic, taskID, explorationID int64, opt
 	if a.files != nil {
 		a.chat = NewChatStore(a.files)
 		if a.accounts == nil {
-			a.accounts = NewClaudeAccounts(a.files.root, nil)
+			a.accounts = NewClaudeAccounts(a.files.root, store.CredentialKeys{})
 		}
 		if a.runner != nil {
 			a.runner.Bind(a.chat, a.hub)

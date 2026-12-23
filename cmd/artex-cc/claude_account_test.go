@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/api"
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 )
 
 // fakeClaudeAccounts writes a claude stand-in that logs each call's
@@ -66,7 +67,7 @@ func TestClaudeAccountAddLogin(t *testing.T) {
 		t.Errorf("output = %q", out)
 	}
 	logged, _ := os.ReadFile(log)
-	accounts := api.NewClaudeAccounts(data, nil)
+	accounts := api.NewClaudeAccounts(data, store.CredentialKeys{})
 	for _, want := range []string{"ARGS auth login --console --email op@example.com", "ENV CLAUDE_CONFIG_DIR=" + accounts.Dir("work-max")} {
 		if !strings.Contains(string(logged), want) {
 			t.Errorf("log lacks %q:\n%s", want, logged)
@@ -114,7 +115,7 @@ func TestClaudeAccountAddLoginFails(t *testing.T) {
 			if code != 1 || !strings.Contains(errOut, "removed") {
 				t.Errorf("add = %d %q", code, errOut)
 			}
-			if list, _ := api.NewClaudeAccounts(data, nil).List(); len(list) != 0 {
+			if list, _ := api.NewClaudeAccounts(data, store.CredentialKeys{}).List(); len(list) != 0 {
 				t.Errorf("accounts left behind: %+v", list)
 			}
 		})
@@ -130,7 +131,7 @@ func TestClaudeAccountAddAPIKey(t *testing.T) {
 	if code != 0 || strings.Contains(out+errOut, "sk-ant") || strings.Contains(errOut, "plaintext") {
 		t.Fatalf("add = %d %q %q", code, out, errOut)
 	}
-	a, err := api.NewClaudeAccounts(data, nil).Get("console")
+	a, err := api.NewClaudeAccounts(data, store.CredentialKeys{}).Get("console")
 	if err != nil || a.Kind != api.ClaudeAccountAPIKey || !a.KeyEncrypted || !a.LoggedIn {
 		t.Errorf("account = %+v, %v", a, err)
 	}
@@ -143,7 +144,7 @@ func TestClaudeAccountAddAPIKey(t *testing.T) {
 	if code, _, _ := runAccountCmd(t, env, "  ", "add", "empty", "--api-key", "--data", data); code != 1 {
 		t.Errorf("empty key = %d", code)
 	}
-	if _, err := api.NewClaudeAccounts(data, nil).Get("empty"); err == nil {
+	if _, err := api.NewClaudeAccounts(data, store.CredentialKeys{}).Get("empty"); err == nil {
 		t.Error("account with an empty key left behind")
 	}
 	if code, _, _ := runAccountCmd(t, env, "k", "add", "x", "--api-key", "--console", "--data", data); code != 2 {
@@ -157,7 +158,7 @@ func TestClaudeAccountAddAPIKey(t *testing.T) {
 func TestClaudeAccountRemoveRefusesDefault(t *testing.T) {
 	bin, _ := fakeClaudeAccounts(t)
 	data := t.TempDir()
-	accounts := api.NewClaudeAccounts(data, nil)
+	accounts := api.NewClaudeAccounts(data, store.CredentialKeys{})
 	if _, err := accounts.Create("work", api.ClaudeAccountLogin); err != nil {
 		t.Fatal(err)
 	}

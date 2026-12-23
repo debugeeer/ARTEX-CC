@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/store"
 )
 
 func getLoginInfo(t *testing.T, srv *httptest.Server) claudeLoginInfo {
@@ -33,7 +35,7 @@ func TestClaudeLoginRoutesUnavailable(t *testing.T) {
 
 func TestClaudeLoginRoutesLocal(t *testing.T) {
 	dir := t.TempDir()
-	accounts := NewClaudeAccounts(dir, nil)
+	accounts := NewClaudeAccounts(dir, store.CredentialKeys{})
 	bin := fakeClaudeLoginBin(t)
 	runner := NewClaudeLoginRunner(accounts, bin, false)
 	t.Cleanup(runner.Close)
@@ -80,7 +82,7 @@ func TestClaudeLoginRoutesLocal(t *testing.T) {
 
 func TestClaudeLoginRoutesSidecar(t *testing.T) {
 	dir := t.TempDir()
-	runner := NewClaudeLoginRunner(NewClaudeAccounts(dir, nil), fakeClaudeLoginBin(t), false)
+	runner := NewClaudeLoginRunner(NewClaudeAccounts(dir, store.CredentialKeys{}), fakeClaudeLoginBin(t), false)
 	t.Cleanup(runner.Close)
 	sidecar := httptest.NewServer(ClaudeLoginHandler(runner, "sidecar-token"))
 	t.Cleanup(sidecar.Close)

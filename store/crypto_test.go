@@ -293,6 +293,19 @@ func TestOpenWithRotatedKeys(t *testing.T) {
 	}
 }
 
+func TestOpenReadsValueWrittenBy0142(t *testing.T) {
+	t.Parallel()
+	key := make([]byte, 32)
+	for i := range key {
+		key[i] = byte(i)
+	}
+	const stored = "enc:1be7cb318aa64ac0ae0d2d496e81f04232a1600b6f19bbd27352e86534679f9c4d4ace0c523506c472790f96c898"
+	got, state, err := CredentialKeys{Current: key}.Open(stored, "any place")
+	if err != nil || got != "sk-ant-api03-v0142" || state != SecretOldFormat {
+		t.Errorf("Open = %q, %v, %v", got, state, err)
+	}
+}
+
 func TestSealWithoutKeyEscapesEncPrefix(t *testing.T) {
 	t.Parallel()
 	withKey := CredentialKeys{Current: testKey(1)}
@@ -310,33 +323,5 @@ func TestSealWithoutKeyEscapesEncPrefix(t *testing.T) {
 				t.Errorf("%s: %q reads back as %q, %v, %v", name, secret, got, state, err)
 			}
 		}
-	}
-}
-
-func TestSealOpenSecret(t *testing.T) {
-	t.Parallel()
-	key := make([]byte, 32)
-	if _, err := rand.Read(key); err != nil {
-		t.Fatal(err)
-	}
-	sealed, err := SealSecret(key, "sk-ant-api03-x")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(sealed, "enc:") || strings.Contains(sealed, "sk-ant") {
-		t.Fatalf("sealed = %q", sealed)
-	}
-	if got, err := OpenSecret(key, sealed); err != nil || got != "sk-ant-api03-x" {
-		t.Fatalf("OpenSecret = %q, %v", got, err)
-	}
-	if _, err := OpenSecret(nil, sealed); err == nil {
-		t.Fatal("opened a sealed secret without a key")
-	}
-	other := make([]byte, 32)
-	if _, err := OpenSecret(other, sealed); err == nil {
-		t.Fatal("opened a sealed secret with the wrong key")
-	}
-	if got, err := OpenSecret(key, "plain"); err != nil || got != "plain" {
-		t.Fatalf("plaintext = %q, %v", got, err)
 	}
 }
