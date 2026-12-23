@@ -51,6 +51,16 @@ func textResult(msg string) Result {
 	return Result{Content: msg}
 }
 
+// TaskIDArg returns the engagement a tool call names in its task_id argument,
+// read the way the tools read it, or 0.
+func TaskIDArg(args json.RawMessage) int64 {
+	var a struct {
+		TaskID json.RawMessage `json:"task_id"`
+	}
+	_ = json.Unmarshal(args, &a)
+	return pid(a.TaskID)
+}
+
 func pid(raw json.RawMessage) int64 {
 	if len(raw) == 0 {
 		return 0

@@ -241,6 +241,26 @@ func TestSwitchEngagementMaskedWithBothEngagementsPasswords(t *testing.T) {
 	}
 }
 
+func TestExportMaskedForTheEngagementItNames(t *testing.T) {
+	t.Parallel()
+	st := &credStore{byTask: map[int64][]tools.Credential{
+		1: {{ID: 1, Password: "Correct-Horse-9"}},
+		2: {{ID: 2, Password: "Tr0ub4dor&3"}},
+	}}
+	srv := credServer(st, WithMaskCredentials(true))
+	for _, args := range []string{`{"task_id":2}`, `{"task_id":" 2 "}`, `{"Task_ID":2}`} {
+		got, isErr := callTextArgs(t, srv, "export_engagement", args)
+		if isErr || !strings.Contains(got, "login as alice / [REDACTED:credential] worked") {
+			t.Errorf("%s: got %q (error %v), want engagement 2's password masked in the finding", args, got, isErr)
+		}
+	}
+	got, _ := callTextArgs(t, srv, "export_engagement", `{"task_id":2}`)
+	var export tools.EngagementExport
+	if err := json.Unmarshal([]byte(got), &export); err != nil || export.Credentials[0]["password"] != "Tr0ub4dor&3" {
+		t.Errorf("got %q (%v), want the credential record left as it is", got, err)
+	}
+}
+
 func TestSwitchEngagementMaskedForTheEngagementItSwitchedTo(t *testing.T) {
 	t.Parallel()
 	st := &credStore{byTask: map[int64][]tools.Credential{

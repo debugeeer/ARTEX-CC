@@ -208,7 +208,7 @@ func (s *Server) addTool(t tools.Tool, boundTo int64) {
 			defer s.callHook(tools.IdentityName(ctx))()
 		}
 		res, err := handle(ctx, req)
-		res = s.maskCredentials(ctx, maskFor(), t.Name, res)
+		res = s.maskCredentials(ctx, req, maskFor(), t.Name, res)
 		s.releaseIfSessionEnded(ctx)
 		return res, err
 	})

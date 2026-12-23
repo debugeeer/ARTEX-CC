@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/SREsAreHumanToo/ARTEX-CC/redact"
+	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -54,13 +55,18 @@ func (s *Server) maskedEngagements(boundTo int64) func() []int64 {
 }
 
 // maskCredentials masks, in every text block of res, each stored password of
-// engagements taskIDs that redact.Distinctive accepts, wherever it appears as
-// a whole token. The credential tools and the password fields of
-// export_engagement's credential records are left as they are. When the
-// passwords cannot be listed the result is withheld.
-func (s *Server) maskCredentials(ctx context.Context, taskIDs []int64, tool string, res *mcp.CallToolResult) *mcp.CallToolResult {
+// engagements taskIDs, and of the one req names in task_id, that
+// redact.Distinctive accepts, wherever it appears as a whole token. The
+// credential tools and the password fields of export_engagement's credential
+// records are left as they are. When the passwords cannot be listed the result
+// is withheld.
+func (s *Server) maskCredentials(ctx context.Context, req mcp.CallToolRequest, taskIDs []int64, tool string, res *mcp.CallToolResult) *mcp.CallToolResult {
 	if !s.maskCreds || res == nil || credentialTools[tool] {
 		return res
+	}
+	args, _ := json.Marshal(req.GetRawArguments())
+	if named := tools.TaskIDArg(args); !slices.Contains(taskIDs, named) {
+		taskIDs = append(taskIDs, named)
 	}
 	e, err := s.credentialMasker(ctx, taskIDs, tool)
 	if err != nil {

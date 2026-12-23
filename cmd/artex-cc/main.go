@@ -703,7 +703,7 @@ func cmdServe(args []string) {
 		os.Exit(1)
 	}
 	if maskCredentials {
-		slog.Info("tool results mask stored passwords of the current engagement")
+		slog.Info("tool results mask stored passwords of the current engagement and of one a call names")
 	}
 	if engCfg.EndTime != nil {
 		tools.EndTime = engCfg.EndTime
