@@ -21,7 +21,11 @@ artex-cc health --pg "postgres://localhost/ccartex"
 
 ## `invalid credential key`
 
-`ARTEX_CREDENTIAL_KEY` is set but is not valid hex or not 32 bytes. Unset it to skip encryption, or generate a valid key with `openssl rand -hex 32`. See [Credential encryption](/docs/configuration/#credential-encryption).
+`ARTEX_CREDENTIAL_KEY` is set but is not valid hex or not 32 bytes. Unset it to skip encryption, or generate a valid key with `openssl rand -hex 32`. See [Credential encryption](/docs/configuration/#credential-encryption). The same error naming `ARTEX_CREDENTIAL_KEY_PREVIOUS` means that key is malformed, the same as `ARTEX_CREDENTIAL_KEY`, or set without it.
+
+## Passwords `cannot be decrypted` after changing `ARTEX_CREDENTIAL_KEY`
+
+Stored passwords stay encrypted with the key they were saved under. Set the old key as `ARTEX_CREDENTIAL_KEY_PREVIOUS` and restart `serve`, then [rotate the key](/docs/configuration/#rotating-the-key).
 
 ## HTTPS through the proxy fails with certificate errors
 

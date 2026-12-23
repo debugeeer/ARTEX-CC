@@ -104,7 +104,7 @@ Claude runs autonomously on a 5-minute loop. You can steer it with a hint from t
 
 ## Credential encryption
 
-Set `ARTEX_CREDENTIAL_KEY` (hex-encoded 32-byte AES-256-GCM key) to encrypt stored credentials. Without it, credentials are stored in plaintext and the server logs a warning.
+Set `ARTEX_CREDENTIAL_KEY` (hex-encoded 32-byte AES-256-GCM key) to encrypt stored credentials. Without it, credentials are stored in plaintext and the server logs a warning. To change the key, set the old one as `ARTEX_CREDENTIAL_KEY_PREVIOUS`, restart `serve`, run `artex-cc credentials rekey --data <data>` (`--dry-run` only counts), then unset it.
 
 ## Proxy CA trust
 

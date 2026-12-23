@@ -17,6 +17,7 @@ ARTEX reads its PostgreSQL connection string from `--pg` or the `ARTEX_PG` envir
 | `artex-cc web-info` | Print the web UI URL, how to log in (the setup token while no password is set) and where the MCP bearer and proxy credentials are, read from `--data` |
 | `artex-cc wrapup signal` | Set or clear one automatic [wrap-up](/docs/hands-free/#wrap-up) window from a usage figure, for a statusline or another feed (see [`wrapup signal` flags](#wrapup-signal-flags)) |
 | `artex-cc claude-account` | Add, list, check or remove the [Claude accounts](#claude-accounts) web UI chat conversations can run as, instead of the server's own login |
+| `artex-cc credentials rekey` | Encrypt every stored password and Claude account API key with the current `ARTEX_CREDENTIAL_KEY` (see [Rotating the key](#rotating-the-key)) |
 | `artex-cc completion` | Print a shell completion script (`bash`, `zsh`, `fish`) |
 | `artex-cc version` | Print the version (`--json` for build details) |
 
@@ -120,7 +121,8 @@ Each variable is a fallback for the matching flag; a flag on the command line wi
 | `ARTEX_AUTH` | `--auth` | Require password login for the web UI on a loopback listener (`1`/`true`). Non-loopback listeners, any server with allowed hosts, and any server whose agents' commands run on the same host as executor users or through the chat shell, always require it. | off |
 | `ARTEX_ALLOWED_HOSTS` | `--allowed-host` | Comma-separated hosts a same-host reverse proxy may send as `Host` or `Origin`. Ignored when `--allowed-host` is given | none |
 | `ARTEX_COOKIE_SECURE` | | Override the `Secure` flag on the web UI session cookie (`1`/`true` or `0`/`false`). Unset, the cookie is `Secure` when allowed hosts are set. `false` sends the session cookie in cleartext over any plain-HTTP hop between the browser and ARTEX. Any value that is not a boolean is a startup error. See [Behind a reverse proxy](/docs/web-ui/#behind-a-reverse-proxy) | unset |
-| `ARTEX_CREDENTIAL_KEY` | | Hex-encoded 32-byte AES-256-GCM key for encrypting stored credentials | none (plaintext) |
+| `ARTEX_CREDENTIAL_KEY` | | Hex-encoded 32-byte AES-256-GCM key for encrypting stored credentials. See [Credential encryption](#credential-encryption) | none (plaintext) |
+| `ARTEX_CREDENTIAL_KEY_PREVIOUS` | | The key `ARTEX_CREDENTIAL_KEY` replaces, used only to decrypt while [rotating the key](#rotating-the-key). Setting it without `ARTEX_CREDENTIAL_KEY`, or to the same key, is a startup error | none |
 | `ARTEX_MCP_MASK_CREDENTIALS` | | Mask the current engagement's stored passwords in MCP tool results and the `artex://engagement` resource (`1`/`true`). Any value that is not a boolean is a startup error. See [Credential masking](#credential-masking) | off |
 | `ARTEX_PROXY_AUTH` | | `user:password` the recording proxy and the SOCKS5 listener require, as Basic `Proxy-Authorization` or SOCKS5 username and password, from clients other than loopback. Required when `--proxy` or `--socks5` is not a loopback address | none |
 | `ARTEX_PROXY_REQUIRE_TAG` | | Answer `407` to every CONNECT or plain-HTTP request through the recording proxy that carries no valid [attribution tag](#attribution-tags), loopback clients included, and refuse such SOCKS5 clients during authentication (`1`/`true`). Any value that is not a boolean is a startup error | off |
@@ -178,7 +180,7 @@ The image also sets `ARTEX_PUBLIC_URL` to `http://localhost:9400` and `ARTEX_PUB
 
 ### Docker overrides
 
-`docker-compose.yml` passes these variables from your shell into the `artex` container, so `VAR=... docker compose up` works for them: `ARTEX_PG`, `ARTEX_GOAL`, `ARTEX_MCP_TOKEN`, `ARTEX_PROXY_AUTH`, `ARTEX_PROXY`, `ARTEX_SOCKS5`, `ARTEX_CREDENTIAL_KEY`, `ARTEX_AGENT_SCOPE_AUTO_APPROVE`, `ARTEX_CHAT_SHELL`, `ARTEX_APPROVAL_TIMEOUT`, `ARTEX_CHAT_USER_CONFIG`, `ARTEX_CHAT_ALLOWED_TOOLS`, `ARTEX_AGENT_PROXY`, `ARTEX_NOISE_PROFILE`, `ARTEX_EGRESS_POLICY`, `ARTEX_EGRESS_ALLOW`, `ARTEX_EXEC_EGRESS`, `ARTEX_EXEC_EGRESS_PIN` and `ARTEX_CLAUDE_LOGIN_URL`, plus `ARTEX_WEB_PORT` and `ARTEX_PROXY_PORT` for the published ports. Left unset or empty, each keeps its default, which for `ARTEX_EXEC_EGRESS` is `scope` in Docker. For example:
+`docker-compose.yml` passes these variables from your shell into the `artex` container, so `VAR=... docker compose up` works for them: `ARTEX_PG`, `ARTEX_GOAL`, `ARTEX_MCP_TOKEN`, `ARTEX_PROXY_AUTH`, `ARTEX_PROXY`, `ARTEX_SOCKS5`, `ARTEX_CREDENTIAL_KEY`, `ARTEX_CREDENTIAL_KEY_PREVIOUS`, `ARTEX_AGENT_SCOPE_AUTO_APPROVE`, `ARTEX_CHAT_SHELL`, `ARTEX_APPROVAL_TIMEOUT`, `ARTEX_CHAT_USER_CONFIG`, `ARTEX_CHAT_ALLOWED_TOOLS`, `ARTEX_AGENT_PROXY`, `ARTEX_NOISE_PROFILE`, `ARTEX_EGRESS_POLICY`, `ARTEX_EGRESS_ALLOW`, `ARTEX_EXEC_EGRESS`, `ARTEX_EXEC_EGRESS_PIN` and `ARTEX_CLAUDE_LOGIN_URL`, plus `ARTEX_WEB_PORT` and `ARTEX_PROXY_PORT` for the published ports. Left unset or empty, each keeps its default, which for `ARTEX_EXEC_EGRESS` is `scope` in Docker. For example:
 
 ```sh
 ARTEX_PROXY_AUTH=user:password ARTEX_CREDENTIAL_KEY=$(openssl rand -hex 32) docker compose up -d
@@ -261,7 +263,7 @@ Each account is a directory under `<data>/claude-accounts/<id>/`, created 0700 b
 There are two kinds:
 
 - **login**: a Claude subscription, SSO or Console login, done by the real `claude auth login`, from the [web UI](#sign-in-from-the-web-ui) or in your terminal. ARTEX never sees, relays or stores the login code or token: the sign-in completes in Anthropic's own flow and returns to the unmodified `claude` binary, since Anthropic's terms do not allow a third party to collect or intermediate Claude.ai credentials.
-- **api_key**: a Console API key, added in the web UI or with `--api-key`. It is stored encrypted with `ARTEX_CREDENTIAL_KEY` when that is set, and in plaintext otherwise, as [stored credentials](#credential-encryption) are. A key stored encrypted cannot be used once the key that encrypted it is gone or changed.
+- **api_key**: a Console API key, added in the web UI or with `--api-key`. It is stored encrypted with `ARTEX_CREDENTIAL_KEY` when that is set, and in plaintext otherwise, as [stored credentials](#credential-encryption) are. A key stored encrypted cannot be used once the key that encrypted it is gone; to change that key, [rotate it](#rotating-the-key).
 
 ```sh
 artex-cc claude-account add "Work Max" --data ./pentest             # sign in to a Claude subscription
@@ -330,6 +332,55 @@ Without it, credentials are stored in plaintext and the server logs a warning at
 
 If the server exits with `invalid credential key`, the variable is set but is not valid hex or not 32 bytes. Unset it to skip encryption, or generate a new one with the command above.
 
+An encrypted value is bound to where it is stored: a password to its engagement, domain and username, an API key to its account. Copied anywhere else, by someone who can write to the database or the data directory, it does not decrypt. It also carries a key id, 16 hex digits derived from the key with HMAC-SHA256, which tells keys apart and does not help to find one.
+
+ARTEX 0.14.2 and earlier encrypted values without binding them. Those still decrypt, wherever they are, and are rewritten when the credential is next saved or by `credentials rekey`, never by reading them.
+
+### Rotating the key
+
+`artex-cc credentials rekey` encrypts every stored password, and every Claude account API key in the data directory, with the current `ARTEX_CREDENTIAL_KEY`. That covers values encrypted with `ARTEX_CREDENTIAL_KEY_PREVIOUS`, values from 0.14.2 and earlier, and plaintext saved while no key was set. Use it to change the key, and to encrypt what is already stored after setting a key for the first time (leave out `ARTEX_CREDENTIAL_KEY_PREVIOUS` then).
+
+1. Back up the database and the data directory.
+2. Generate a new key with `openssl rand -hex 32`, one no other ARTEX version has used. Set `ARTEX_CREDENTIAL_KEY` to it and `ARTEX_CREDENTIAL_KEY_PREVIOUS` to the old key, everywhere the old key is set: each `serve` that uses this database, and the shell where you run `claude-account`.
+3. Restart every `serve`. Each now reads values under both keys and saves under the new one. A `serve` left on the old key alone cannot read what the next step re-encrypts, so it cannot [mask](#credential-masking) it either, and keeps saving under the old key.
+4. In a shell with the same two variables, see what will change, then do it. `serve` can keep running:
+
+   ```sh
+   artex-cc credentials rekey --data ./pentest --dry-run
+   artex-cc credentials rekey --data ./pentest
+   ```
+
+   `--data` is the data directory of `serve`, where the API keys are. If several data directories share the key, run it for each, or the API keys in the others stay under the old key. It connects to `--pg` or `ARTEX_PG`; connect to PostgreSQL directly, since a pooler in transaction mode defeats the lock that keeps two runs apart.
+
+   The first dry run must count the values you have encrypted on the `encrypted with ARTEX_CREDENTIAL_KEY_PREVIOUS` line. If it counts none there, stop: the two variables are swapped in this shell, and going on would encrypt everything with the old key.
+5. Run it with `--dry-run` once more, for each data directory. Check that the path it prints is the `claude-accounts` directory of `serve` and that the API KEYS column adds up to the API key accounts you have: with a wrong `--data` it finds none and the column is all zeros. When that is right and only the `encrypted with ARTEX_CREDENTIAL_KEY` line has anything but zeros, unset `ARTEX_CREDENTIAL_KEY_PREVIOUS` and restart every `serve`.
+
+In Docker, put the variables in `.env` next to `docker-compose.yml`:
+
+```sh
+ARTEX_CREDENTIAL_KEY=<new key>
+ARTEX_CREDENTIAL_KEY_PREVIOUS=<old key>
+```
+
+```sh
+docker compose up -d
+docker compose exec artex artex-cc credentials rekey --data /app/data --dry-run
+docker compose exec artex artex-cc credentials rekey --data /app/data
+docker compose exec artex artex-cc credentials rekey --data /app/data --dry-run
+```
+
+Check the first output as in step 4 and the last one as in step 5, then remove the `ARTEX_CREDENTIAL_KEY_PREVIOUS` line and run `docker compose up -d` again.
+
+Each value is replaced on its own, so an interrupted run loses nothing: run it again with the same keys. Only one run at a time works on a database; a second is refused, except with `--dry-run`. A value it cannot re-encrypt is left as it is and listed with the reason, never with the value, and the command exits with status 1:
+
+- **It is encrypted with another key, or damaged.** Set the key that encrypted it as the previous one, or save the password again with `save_task_credential`. For an API key, remove the account and add it again. A password saved without a key by 0.14.2 or earlier that looks exactly like an encrypted value (`enc:` and at least 58 hex digits) is listed here too, since nothing stored tells the two apart. So is one that looks like a value in the new format that was cut short or altered: `enc:v2:` followed by up to 16 hex digits and nothing else, by 16 hex digits and a colon, or by anything holding 58 hex digits in a row.
+- **It was encrypted for another place, or damaged.** Someone moved or changed it in the database or the data directory.
+- **The same encrypted value is stored in another place too.** One of them is a copy, which can only be a value from 0.14.2 or earlier. Get rid of the copy first: save the password that belongs there over it, or remove the Claude account that holds it. Then run the command again, which re-encrypts the original. Do not save over the original first: the copy would then be the only one left, and the next run would accept it where it is. If you cannot tell which is the copy, replace both. Only the database and the data directory given are compared, so a copy of an API key from another data directory is not noticed.
+
+Changing the key is also what ends support for the old, unbound format. Once `ARTEX_CREDENTIAL_KEY_PREVIOUS` is unset, a value encrypted by 0.14.2 or earlier, for example from an old backup, no longer decrypts anywhere. Re-encrypting with the same key converts what is stored, but such a leftover value would still decrypt if someone put it in the database. Backups made before the rotation still need the old key.
+
+ARTEX 0.14.2 and earlier cannot read the new format, and refuse to start on a database a later version has migrated. To go back, restore the backups of the database and the data directory from before the upgrade, with the key they used.
+
 ### Credential masking
 
 With `ARTEX_MCP_MASK_CREDENTIALS=1`, MCP tool results and the `artex://engagement` resource mask the current engagement's stored passwords before an agent sees them, since a tool result becomes model context, lands in transcripts and travels to the Anthropic API. It is off by default, because agents use stored accounts for authenticated testing.
@@ -338,7 +389,7 @@ With `ARTEX_MCP_MASK_CREDENTIALS=1`, MCP tool results and the `artex://engagemen
 - The forms a password takes inside a JSON string, with `"`, `\`, `&`, `<` and `>` escaped, `/` written as it is or as `\/`, and non-ASCII characters written as they are or as `\u` escapes, are matched too, so JSON embedded in a text result or a JSON-encoded traffic body is covered. Other encodings, such as base64 or percent-encoding, are not matched yet.
 - Which passwords are masked in free text depends on length: under 8 characters, never; 8 to 11 characters, only when they mix at least three of lowercase letters, uppercase letters, digits and other characters; 12 or more, always. So passwords such as `admin`, `changeme` or `admin123` do not mask ordinary words and paths.
 - `list_task_credentials`, `save_task_credential` and the `password` of each credential record in `export_engagement` are never masked, so agents can still hand accounts to each other.
-- A password that cannot be decrypted (a wrong or missing `ARTEX_CREDENTIAL_KEY`) is not masked, and `serve` logs a warning once. If the passwords cannot be listed at all, the tool result is replaced with an error starting `[redaction-skipped]`, and reading the resource fails with one.
+- A password that cannot be decrypted (a wrong or missing `ARTEX_CREDENTIAL_KEY`, or a value moved from another credential) is not masked, and `serve` logs a warning once. If the passwords cannot be listed at all, the tool result is replaced with an error starting `[redaction-skipped]`, and reading the resource fails with one.
 
 Each tool call reads the stored passwords and scans its result for them, which adds noticeable time only to results of several megabytes.
 
