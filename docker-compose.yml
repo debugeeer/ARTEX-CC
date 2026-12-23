@@ -64,6 +64,8 @@ services:
       # 127.0.0.1:1080 for chat agents' shell commands; empty keeps it off.
       ARTEX_SOCKS5: ${ARTEX_SOCKS5:-}
       ARTEX_CREDENTIAL_KEY: ${ARTEX_CREDENTIAL_KEY:-}
+      # The key being replaced, only while rotating ARTEX_CREDENTIAL_KEY.
+      ARTEX_CREDENTIAL_KEY_PREVIOUS: ${ARTEX_CREDENTIAL_KEY_PREVIOUS:-}
       ARTEX_AGENT_SCOPE_AUTO_APPROVE: ${ARTEX_AGENT_SCOPE_AUTO_APPROVE:-}
       # Chat agents' shell (auto, on, off), how long an Intercept ask waits,
       # whether chat loads your own Claude Code config, and extra tools chat
