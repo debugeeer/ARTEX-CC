@@ -117,6 +117,9 @@ func Open(opts Options) (*Log, error) {
 
 func (l *Log) Dir() string { return l.opts.Dir }
 
+// InstanceID is the service.instance.id every record carries.
+func (l *Log) InstanceID() string { return l.opts.Resource.InstanceID }
+
 // Emit writes ev to stream's file as one line, then hands the record to the
 // sinks and the detectors. A sink error is logged; only a failed file write
 // is returned.

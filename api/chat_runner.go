@@ -69,6 +69,8 @@ type Runner struct {
 	extraTools []string
 	shellExe   string
 	proxy      RunnerProxy
+	instanceID string
+	activeTask func() int64
 	execMu     sync.Mutex
 	execIDs    *execIDTable
 	hookKey    []byte
@@ -516,6 +518,10 @@ func (r *Runner) Start(ctx context.Context, id, model, agent, systemPrompt strin
 	}
 	env := append(r.shellEnv(id), r.configEnv()...)
 	env = append(env, r.agentEnv(id)...)
+	baseEnv = withoutEnv(baseEnv, func(name string) bool { return name == "OTEL_SERVICE_NAME" })
+	if claudeTelemetryOn() {
+		env = append(env, "OTEL_RESOURCE_ATTRIBUTES="+r.resourceAttributes(id, os.Getenv("OTEL_RESOURCE_ATTRIBUTES")))
+	}
 	if settings.SubagentModel != "" {
 		env = append(env, "CLAUDE_CODE_SUBAGENT_MODEL="+settings.SubagentModel)
 	}

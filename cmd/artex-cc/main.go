@@ -852,7 +852,8 @@ func cmdServe(args []string) {
 		tools.RegisterTrafficTools(reg, t, s, engCfg.TaskID, engCfg.ExplorationID, auditLog)
 	}
 
-	// srv is assigned below; plugin handlers only read it once serving starts.
+	// srv is assigned below; plugin handlers and the chat runner only read it
+	// once serving starts.
 	var srv *mcpserver.Server
 	if !*noPlugins {
 		pdir := *pluginDir
@@ -927,6 +928,10 @@ func cmdServe(args []string) {
 		runner = api.NewRunner(*claudeBin, mcpConfig, *dataDir, 0)
 		runner.SetIdentitySigner(webIdentity)
 		runner.SetClaimReleaser(s.ReleaseHolderClaims)
+		runner.SetResourceAttributes(auditLog.InstanceID(), func() int64 {
+			taskID, _ := srv.ActiveEngagement()
+			return taskID
+		})
 		runner.SetUserConfig(envEnabled("ARTEX_CHAT_USER_CONFIG"))
 		chatTools, err := api.ParseChatAllowedTools(os.Getenv("ARTEX_CHAT_ALLOWED_TOOLS"))
 		if err != nil {
