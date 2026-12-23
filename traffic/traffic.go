@@ -260,10 +260,14 @@ const TrafficGetDescription = "Fetch the raw request/response of one captured tr
 
 // Traffic runs the recording proxy and owns the file tree + index.
 type Traffic struct {
-	dir   string
-	addr  string
-	db    *sql.DB
-	wmu   storeLock // serializes record() vs DeleteHost (incl. blob GC)
+	dir  string
+	addr string
+	db   *sql.DB
+	wmu  storeLock // serializes record() vs DeleteHost (incl. blob GC)
+	// cmu makes reading what is cited and deleting the rest one step for Cite.
+	// It is taken before wmu, and never by the recorder: its holders wait for
+	// PostgreSQL.
+	cmu   storeLock
 	seq   atomic.Int64
 	proxy *mproxy.Proxy
 	// ln is the proxy listener Open binds. Start serves on it, and Close closes it
@@ -429,6 +433,10 @@ func Open(dir, addr string) (*Traffic, error) {
 	}
 	// Only owner-only directories: whoever can read one can lock it.
 	if t.wmu.gate, err = openLock(filepath.Join(dir, "_blobs", "sha256")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		db.Close()
+		return nil, err
+	}
+	if t.cmu.f, err = openLock(filepath.Join(dir, "_blobs")); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -969,6 +977,7 @@ func (t *Traffic) Close() error {
 		t.ftsq.close()
 	}
 	t.wmu.close()
+	t.cmu.close()
 	return t.db.Close()
 }
 
@@ -1952,18 +1961,23 @@ func (t *Traffic) Count() (int, error) {
 // blobs are shared across hosts and so are garbage-collected afterwards rather
 // than deleted by host. Returns rows deleted.
 func (t *Traffic) DeleteHost(host string) (int64, error) {
-	n, _, _, err := t.DeleteHostExcept(host, nil)
+	n, _, _, err := t.DeleteHostExcept(context.Background(), host, func(context.Context) ([]string, error) { return nil, nil })
 	return n, err
 }
 
-// DeleteHostExcept is DeleteHost that leaves the exchanges in keep in place,
+// DeleteHostExcept is DeleteHost that leaves the cited exchanges in place,
 // along with the on-disk tree of any host where a kept exchange is itself a
 // legacy one. kept counts the matching exchanges it left, and streams the
 // raw TCP streams it deleted.
-//
-// keep is read before the delete, and binding a finding doesn't take wmu, so a
-// bind that lands in between can still point at an exchange this removes.
-func (t *Traffic) DeleteHostExcept(host string, keep []string) (deleted, kept, streams int64, err error) {
+func (t *Traffic) DeleteHostExcept(ctx context.Context, host string, cited CitedFunc) (deleted, kept, streams int64, err error) {
+	if err := t.cmu.Acquire(); err != nil {
+		return 0, 0, 0, err
+	}
+	defer t.cmu.Unlock()
+	keep, err := cited(ctx)
+	if err != nil {
+		return 0, 0, 0, err
+	}
 	where, args := `host LIKE ?`, []any{"%" + host + "%"}
 	treeWhere, treeArgs := where, args
 	if len(keep) > 0 {

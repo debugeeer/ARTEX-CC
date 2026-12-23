@@ -3387,7 +3387,7 @@
   },
   {
    "name": "traffic_clear",
-   "description": "Delete captured traffic for a given host substring: exchanges and raw TCP streams the SOCKS5 listener recorded. Exchanges a finding cites as evidence (bind_finding_traffic) are kept. Every call is recorded in the activity log and emits an audit.tamper alert to the agent audit stream, with the host pattern, what was deleted and kept, and the caller identity, whether or not it succeeds. Returns the number of deleted and kept exchanges and of deleted TCP streams.",
+   "description": "Delete captured traffic for a given host substring: exchanges and raw TCP streams the SOCKS5 listener recorded. Exchanges cited as evidence are kept: those bound to a finding (bind_finding_traffic) or a fact (bind_fact_traffic), and those whose id a coverage entry, finding, graph node, target change, credential note, scope reason or constraint names, in any engagement. Every call is recorded in the activity log and emits an audit.tamper alert to the agent audit stream, with the host pattern, what was deleted and kept, and the caller identity, whether or not it succeeds. Returns the number of deleted and kept exchanges and of deleted TCP streams.",
    "read_only": false,
    "category": "traffic",
    "schema": {

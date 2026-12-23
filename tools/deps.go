@@ -90,8 +90,10 @@ type Store interface {
 	// ListFindingTrafficByFinding returns the bindings of each of findingIDs
 	// in one query, keyed by finding id; a finding with none has no key.
 	ListFindingTrafficByFinding(ctx context.Context, findingIDs []int64) (map[int64][]TrafficBinding, error)
-	// BoundSnapshotIDs lists every traffic snapshot some finding cites.
-	BoundSnapshotIDs(ctx context.Context) ([]string, error)
+	// CitedTraffic returns the id of every recorded exchange that a finding,
+	// fact or other record in any engagement relies on. Whatever deletes
+	// traffic must keep these.
+	CitedTraffic(ctx context.Context) ([]string, error)
 	FindingTrafficCount(ctx context.Context, findingID int64) (int, error)
 
 	// Finding-evidence bindings: the output of a capture_command_output run

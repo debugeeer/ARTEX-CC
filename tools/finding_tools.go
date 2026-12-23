@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
 
 func RegisterFindingTools(reg *Registry, store Store, taskID, explorationID int64) {
@@ -220,7 +222,10 @@ func makeListFindings(store Store, explorationID int64) Tool {
 	}
 }
 
-func makeBindFindingTraffic(store Store, taskID int64, snapshotExists func(id string) (bool, error)) Tool {
+// citeFunc is traffic.Cite: it runs record while the exchange cannot be deleted.
+type citeFunc func(id string, record func() error) error
+
+func makeBindFindingTraffic(store Store, taskID int64, cite citeFunc) Tool {
 	return Tool{
 		Name:     "bind_finding_traffic",
 		Category: CategoryFindings,
@@ -260,21 +265,17 @@ func makeBindFindingTraffic(store Store, taskID int64, snapshotExists func(id st
 			if !validRoles[role] {
 				return errResult(fmt.Sprintf("role %q is not valid (use baseline/proof/verification/supporting)", a.Role)), nil
 			}
-			found, err := snapshotExists(snapshotID)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			if !found {
+			err := cite(snapshotID, func() error {
+				existing, err := store.ListFindingTraffic(ctx, findingID)
+				if err != nil {
+					return err
+				}
+				return store.BindFindingTraffic(ctx, taskID, findingID, snapshotID, role, a.Note, len(existing))
+			})
+			if errors.Is(err, traffic.ErrNotRecorded) {
 				return errResult(fmt.Sprintf("snapshot %q not found in captured traffic; use traffic_search to find a valid id", snapshotID)), nil
 			}
-
-			existing, err := store.ListFindingTraffic(ctx, findingID)
 			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			position := len(existing)
-
-			if err := store.BindFindingTraffic(ctx, taskID, findingID, snapshotID, role, a.Note, position); err != nil {
 				return errResult(err.Error()), nil
 			}
 			return textResult(fmt.Sprintf("traffic %s bound to finding %d as %s", snapshotID, findingID, role)), nil

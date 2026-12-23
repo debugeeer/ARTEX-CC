@@ -95,7 +95,7 @@ func TestBindFactTraffic(t *testing.T) {
 	} {
 		ms := &factVerifyStore{explorationMockStore: newExplorationMockStore()}
 		ms.nodeMap[2] = &Node{ID: 2, Kind: c.kind, Payload: map[string]any{"evidence": c.evidence}}
-		tool := makeBindFactTraffic(ms, 1, text)
+		tool := makeBindFactTraffic(ms, 1, text, snapshotFound)
 		r, err := tool.Run(context.Background(), json.RawMessage(fmt.Sprintf(`{"fact_id":2,"traffic_id":%q}`, c.traffic)))
 		if err != nil {
 			t.Fatal(err)

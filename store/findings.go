@@ -277,8 +277,28 @@ func (s *Store) BindFindingTraffic(ctx context.Context, taskID, findingID int64,
 	return nil
 }
 
-func (s *Store) BoundSnapshotIDs(ctx context.Context) ([]string, error) {
-	rows, err := s.QueryContext(ctx, `SELECT DISTINCT snapshot_id FROM finding_traffic_bindings ORDER BY snapshot_id`)
+// CitedTraffic reads every engagement, whatever the state of the finding or
+// node, since a dismissed one can be restored. A goal is proven by a finding or
+// a fact, so its proof is among theirs. Text counts too: coverage evidence is
+// asked for as a traffic id, and reports and exports print it as written.
+func (s *Store) CitedTraffic(ctx context.Context) ([]string, error) {
+	rows, err := s.QueryContext(ctx, `
+		SELECT snapshot_id FROM finding_traffic_bindings
+		UNION
+		SELECT payload->>'verified_traffic_id' FROM exploration_nodes WHERE payload->>'verified_traffic_id' <> ''
+		UNION
+		SELECT m[1] FROM (
+			SELECT concat_ws(' ', evidence, reason) AS text FROM coverage_ledger
+			UNION ALL SELECT concat_ws(' ', evidence, reason) FROM coverage_ledger_history
+			UNION ALL SELECT concat_ws(' ', name, summary, evidence, report, dismiss_reason) FROM findings
+			UNION ALL SELECT note FROM finding_traffic_bindings
+			UNION ALL SELECT concat_ws(' ', payload, blocked_reason, delete_reason) FROM exploration_nodes
+			UNION ALL SELECT concat_ws(' ', backup, note) FROM target_changes
+			UNION ALL SELECT note FROM task_credentials
+			UNION ALL SELECT reason FROM task_scope
+			UNION ALL SELECT reason FROM company_scope
+			UNION ALL SELECT text FROM task_constraints
+		) t, regexp_matches(t.text, '([0-9]{9,}-[0-9]{4})', 'g') m`)
 	if err != nil {
 		return nil, err
 	}

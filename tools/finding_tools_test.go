@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
 
 type findingMockStore struct {
@@ -43,7 +45,7 @@ func (m *findingMockStore) ListFindingTraffic(_ context.Context, _ int64) ([]Tra
 	return m.trafficList, m.trafficErr
 }
 
-func (m *findingMockStore) BoundSnapshotIDs(_ context.Context) ([]string, error) {
+func (m *findingMockStore) CitedTraffic(_ context.Context) ([]string, error) {
 	return nil, nil
 }
 
@@ -640,12 +642,12 @@ func TestListFindingsOmitsZeroEvidenceCount(t *testing.T) {
 	}
 }
 
-func snapshotFound(string) (bool, error) { return true, nil }
+func snapshotFound(_ string, record func() error) error { return record() }
 
 func TestBindFindingTrafficUnknownSnapshot(t *testing.T) {
 	t.Parallel()
 	ms := &findingMockStore{}
-	tool := makeBindFindingTraffic(ms, 1, func(string) (bool, error) { return false, nil })
+	tool := makeBindFindingTraffic(ms, 1, func(string, func() error) error { return traffic.ErrNotRecorded })
 
 	r, err := tool.Run(context.Background(), json.RawMessage(`{"finding_id": 7, "snapshot_id": "does-not-exist"}`))
 	if err != nil {

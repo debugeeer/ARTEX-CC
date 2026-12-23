@@ -246,7 +246,7 @@ func (m *mockStore) LiveFinding(_ context.Context, _, findingID int64) (int64, e
 	return findingID, nil
 }
 
-func (m *mockStore) BoundSnapshotIDs(_ context.Context) ([]string, error) {
+func (m *mockStore) CitedTraffic(_ context.Context) ([]string, error) {
 	return nil, nil
 }
 func (m *mockStore) FindingTrafficCount(context.Context, int64) (int, error) { return 0, nil }

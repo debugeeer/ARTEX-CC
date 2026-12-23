@@ -30,8 +30,8 @@ func RegisterTrafficTools(reg *Registry, t *traffic.Traffic, store Store, taskID
 	reg.Register(makeTrafficTimeline(t))
 	reg.Register(makeTrafficPatterns(t))
 	reg.Register(makeTrafficClear(t, store, explorationID, auditor))
-	reg.Register(makeBindFindingTraffic(store, taskID, t.Exists))
-	reg.Register(makeBindFactTraffic(store, explorationID, func(id string) (string, error) { return exchangeText(t, id) }))
+	reg.Register(makeBindFindingTraffic(store, taskID, t.Cite))
+	reg.Register(makeBindFactTraffic(store, explorationID, func(id string) (string, error) { return exchangeText(t, id) }, t.Cite))
 }
 
 // exchangeText is an exchange's request and response as bind_fact_traffic
@@ -565,7 +565,7 @@ func makeTrafficClear(t *traffic.Traffic, store Store, explorationID int64, audi
 	return Tool{
 		Name:     "traffic_clear",
 		Category: CategoryTraffic,
-		Description: "Delete captured traffic for a given host substring: exchanges and raw TCP streams the SOCKS5 listener recorded. Exchanges a finding cites as evidence (bind_finding_traffic) are kept. " +
+		Description: "Delete captured traffic for a given host substring: exchanges and raw TCP streams the SOCKS5 listener recorded. Exchanges cited as evidence are kept: those bound to a finding (bind_finding_traffic) or a fact (bind_fact_traffic), and those whose id a coverage entry, finding, graph node, target change, credential note, scope reason or constraint names, in any engagement. " +
 			"Every call is recorded in the activity log and emits an audit.tamper alert to the agent audit stream, with the host pattern, what was deleted and kept, and the caller identity, whether or not it succeeds. " +
 			"Returns the number of deleted and kept exchanges and of deleted TCP streams.",
 		Schema: obj(map[string]any{
@@ -582,11 +582,7 @@ func makeTrafficClear(t *traffic.Traffic, store Store, explorationID int64, audi
 			if host == "" {
 				return errResult("host is required"), nil
 			}
-			bound, err := store.BoundSnapshotIDs(ctx)
-			var n, kept, streams int64
-			if err == nil {
-				n, kept, streams, err = t.DeleteHostExcept(host, bound)
-			}
+			n, kept, streams, err := t.DeleteHostExcept(ctx, host, store.CitedTraffic)
 			logTrafficClear(ctx, store, explorationID, host, n, kept, streams, err)
 			auditTrafficClear(ctx, auditor, host, n, kept, streams, err)
 			if err != nil {
@@ -605,8 +601,8 @@ func makeTrafficClear(t *traffic.Traffic, store Store, explorationID int64, audi
 // logTrafficClear records a traffic_clear call. A failure to log is reported
 // but does not change the result: the deletion has already happened.
 func logTrafficClear(ctx context.Context, store Store, explorationID int64, host string, deleted, kept, streams int64, clearErr error) {
-	summary := fmt.Sprintf("traffic_clear %q: deleted %d exchanges%s, kept %d cited by findings", host, deleted, streamsDeleted(streams), kept)
-	detail := fmt.Sprintf("host pattern %q; deleted %d; deleted %d TCP streams; kept %d exchanges bound to findings", host, deleted, streams, kept)
+	summary := fmt.Sprintf("traffic_clear %q: deleted %d exchanges%s, kept %d cited as evidence", host, deleted, streamsDeleted(streams), kept)
+	detail := fmt.Sprintf("host pattern %q; deleted %d; deleted %d TCP streams; kept %d exchanges cited as evidence", host, deleted, streams, kept)
 	if clearErr != nil {
 		summary = fmt.Sprintf("traffic_clear %q failed", host)
 		detail += "; error: " + clearErr.Error()
@@ -635,7 +631,7 @@ func auditTrafficClear(ctx context.Context, auditor AuditEmitter, host string, d
 	if auditor == nil {
 		return
 	}
-	body := fmt.Sprintf("traffic_clear %q: deleted %d exchanges%s, kept %d cited by findings", host, deleted, streamsDeleted(streams), kept)
+	body := fmt.Sprintf("traffic_clear %q: deleted %d exchanges%s, kept %d cited as evidence", host, deleted, streamsDeleted(streams), kept)
 	a := audit.Alert{
 		Rule:     audit.Rule{Name: "audit.tamper", Description: "Tool call removed recorded traffic", Category: "audit"},
 		Severity: audit.AlertHigh,

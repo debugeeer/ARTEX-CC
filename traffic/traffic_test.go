@@ -2,6 +2,7 @@ package traffic
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -449,6 +450,28 @@ func TestGCBlobsRemovesOrphansAndLeavesSymlinkTargets(t *testing.T) {
 	}
 }
 
+func cites(ids ...string) CitedFunc {
+	return func(context.Context) ([]string, error) { return ids, nil }
+}
+
+// A citation being recorded while its exchange is deleted must be refused.
+func TestDeleteHostExceptHoldsOffCite(t *testing.T) {
+	t.Parallel()
+	tr := openTestTraffic(t)
+	seedExchange(t, tr, "x", "api.example.com", "GET", "/", "https://api.example.com/", 200, "text/html", 0, 2, "GET /", nil, "HTTP 200", []byte("ok"))
+	cited := make(chan error, 1)
+	if _, _, _, err := tr.DeleteHostExcept(t.Context(), "example.com", func(context.Context) ([]string, error) {
+		go func() { cited <- tr.Cite("x", func() error { return nil }) }()
+		time.Sleep(100 * time.Millisecond)
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-cited; !errors.Is(err, ErrNotRecorded) {
+		t.Errorf("Cite = %v; want ErrNotRecorded for the exchange just deleted", err)
+	}
+}
+
 func TestDeleteHostExceptKeepsListedExchanges(t *testing.T) {
 	t.Parallel()
 	tr := openTestTraffic(t)
@@ -461,7 +484,7 @@ func TestDeleteHostExceptKeepsListedExchanges(t *testing.T) {
 		seedExchange(t, tr, e.id, e.host, "GET", "/", "https://"+e.host+"/", 200, "text/html", 0, 2, "GET /", nil, "HTTP 200", []byte("ok"))
 	}
 
-	deleted, kept, _, err := tr.DeleteHostExcept("example.com", []string{"keep-1", "other-1"})
+	deleted, kept, _, err := tr.DeleteHostExcept(t.Context(), "example.com", cites("keep-1", "other-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,7 +514,7 @@ func TestDeleteHostExceptRemovesLegacyTreeBesideKeptDBExchange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deleted, kept, _, err := tr.DeleteHostExcept("example.com", []string{"bound"})
+	deleted, kept, _, err := tr.DeleteHostExcept(t.Context(), "example.com", cites("bound"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +545,7 @@ func TestDeleteHostExceptKeepsLegacyTreeOfKeptExchange(t *testing.T) {
 	}
 	seedExchange(t, tr, "drop", "api.example.com", "GET", "/x", "https://api.example.com/x", 200, "text/html", 0, 2, "GET /x", nil, "HTTP 200", []byte("ok"))
 
-	if _, _, _, err := tr.DeleteHostExcept("example.com", []string{"bound"}); err != nil {
+	if _, _, _, err := tr.DeleteHostExcept(t.Context(), "example.com", cites("bound")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(tr.dir, rel, "response.http")); err != nil {
@@ -541,7 +564,7 @@ func TestDeleteHostExceptManyKeptIDs(t *testing.T) {
 	}
 	keep = append(keep, "keep-1")
 
-	deleted, kept, _, err := tr.DeleteHostExcept("example.com", keep)
+	deleted, kept, _, err := tr.DeleteHostExcept(t.Context(), "example.com", cites(keep...))
 	if err != nil {
 		t.Fatal(err)
 	}
