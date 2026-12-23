@@ -74,6 +74,12 @@ func newWrapupHarness(t *testing.T) *wrapupHarness {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		h.r.StopAll(ctx)
+		// A grace stop still writes to the conversation after its process ends.
+		waitFor(t, func() bool {
+			h.r.wrapup.mu.Lock()
+			defer h.r.wrapup.mu.Unlock()
+			return len(h.r.wrapup.stopping) == 0
+		})
 	})
 	return h
 }
