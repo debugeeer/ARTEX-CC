@@ -55,11 +55,15 @@ type Approval struct {
 	Notes          []string        `json:"files_notes,omitempty"`
 	Unread         []string        `json:"files_unread,omitempty"`
 	SameName       bool            `json:"files_same_name,omitempty"`
-	Status         string          `json:"status"`
-	DecidedBy      string          `json:"decided_by"`
-	DecidedAt      string          `json:"decided_at"`
-	CreatedAt      time.Time       `json:"created_at"`
-	ExpiresAt      time.Time       `json:"expires_at,omitzero"`
+	// Mentions are hosts outside the scope that the call names in what it
+	// sends to SentTo.
+	Mentions  []string  `json:"mentions,omitempty"`
+	SentTo    []string  `json:"sent_to,omitempty"`
+	Status    string    `json:"status"`
+	DecidedBy string    `json:"decided_by"`
+	DecidedAt string    `json:"decided_at"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// ExpiresInMS is the wait left when the list was read, on the monotonic
 	// clock the wait's timer uses, so a client can count it down whatever
 	// either side's wall clock says.

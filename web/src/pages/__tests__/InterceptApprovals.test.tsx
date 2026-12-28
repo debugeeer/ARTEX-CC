@@ -57,7 +57,8 @@ it('approves a call only after showing all of it', async () => {
   const approval = { conversation_id: '', created_at: new Date().toISOString(), status: 'pending', expires_in_ms: 150_000 }
   let approvals = [
     { ...approval, id: 'a1', tool_name: 'Bash', tool_input: { command }, risk: { score: 70, level: 'high', reasons: ['destructive command'] },
-      files: [{ path: '/ws/scan.sh', size: 8, sha256: 'ab12' }], files_notes: ['The command writes one of them.'], files_same_name: true },
+      files: [{ path: '/ws/scan.sh', size: 8, sha256: 'ab12' }], files_notes: ['The command writes one of them.'], files_same_name: true,
+      mentions: ['evil.example'], sent_to: ['in.htb'] },
     { ...approval, id: 'a2', tool_name: 'mcp__artex__add_task_scope', tool_input: { note: 'n'.repeat(120), kind: 'cidr', value: '0.0.0.0/0' }, risk: { score: 10, level: 'low' } },
   ]
   const decided: string[] = []
@@ -86,6 +87,7 @@ it('approves a call only after showing all of it', async () => {
   expect(within(dialog).getByText('/ws/scan.sh')).toBeInTheDocument()
   expect(within(dialog).getByText('The command writes one of them.')).toBeInTheDocument()
   expect(screen.getAllByText(/Only one of them may run/)).toHaveLength(2)
+  expect(screen.getAllByText('evil.example')).toHaveLength(2)
   expect(within(dialog).getByRole('button', { name: 'Go back' })).toHaveFocus()
   expect(decided).toEqual([])
   await userEvent.click(within(dialog).getByRole('button', { name: 'Run this high-risk call' }))

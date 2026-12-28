@@ -29,6 +29,8 @@ function renderCard(status: string, level: 'low' | 'high' = 'low', decidedBy = '
           files: [{ path: '/ws/scan.sh', size: 8, sha256: 'ab12' }],
           files_notes: ['The command writes one of them.'],
           files_same_name: true,
+          mentions: ['evil.example', '127.0.0.1'],
+          sent_to: ['in.htb'],
         }}
       />
     </QueryClientProvider>,
@@ -52,6 +54,8 @@ describe('ApprovalCard', () => {
     expect(screen.getByText('./clean<U+202E>.sh: destructive command')).toBeInTheDocument()
     expect(screen.getByText('The command writes one of them.')).toBeInTheDocument()
     expect(screen.getByText(/Only one of them may run/)).toBeInTheDocument()
+    expect(screen.getByText('evil.example, 127.0.0.1')).toBeInTheDocument()
+    expect(screen.getByText(/The text this call sends to in\.htb names/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
     await userEvent.click(await button('Approve'))
     await waitFor(() => expect(decisions()).toEqual([{ action: 'approve' }]))

@@ -172,6 +172,8 @@ type ChatApproval struct {
 	Notes    []string        `json:"files_notes,omitempty"`
 	Unread   []string        `json:"files_unread,omitempty"`
 	SameName bool            `json:"files_same_name,omitempty"`
+	Mentions []string        `json:"mentions,omitempty"`
+	SentTo   []string        `json:"sent_to,omitempty"`
 }
 
 type ChatEvent struct {

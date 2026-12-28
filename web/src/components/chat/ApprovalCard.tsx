@@ -8,6 +8,7 @@ import { inOrder, visibleText } from '../../lib/call-text'
 import { cn } from '../../lib/utils'
 import { Button } from '../ui/button'
 import { ApprovalFiles } from '../ApprovalFiles'
+import { ApprovalMentions } from '../ApprovalMentions'
 import { StatusBadge } from '../StatusBadge'
 import { ApprovalRequest } from './ApprovalRequest'
 import { ApprovalTimeLeft } from './ApprovalTimeLeft'
@@ -118,6 +119,7 @@ export function ApprovalCard({ approval, time }: { approval: ChatApproval; time?
       </div>
 
       <ApprovalRequest toolName={approval.tool_name} input={approval.input} dir={approval.dir} />
+      <ApprovalMentions hosts={approval.mentions} sentTo={approval.sent_to} />
       <ApprovalFiles id={approval.id} files={approval.files} unread={approval.files_unread} notes={approval.files_notes} sameName={approval.files_same_name} pending={pending} />
 
       {pending ? (

@@ -104,6 +104,8 @@ export interface ChatApproval {
   files_notes?: string[]
   files_unread?: string[]
   files_same_name?: boolean
+  mentions?: string[]
+  sent_to?: string[]
 }
 
 export interface ChatEvent {

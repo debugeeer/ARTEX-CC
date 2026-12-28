@@ -162,6 +162,12 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 	if msg := refusal("curl http://127.0.0.1/"); !strings.Contains(msg, far) {
 		t.Errorf("%q does not suggest %q", msg, far)
 	}
+	const payload = "curl -s -H 'Origin: https://a.example' http://target/ -o out.html"
+	for _, cmd := range []string{"curl http://127.0.0.1/", "curl -L 'http://in.htb/?u=http://evil.com/'", "for i in 1; do curl http://evil.com/$i; done"} {
+		if msg := refusal(cmd); !strings.Contains(msg, payload) {
+			t.Errorf("%s: %q does not suggest %q", cmd, msg, payload)
+		}
+	}
 	const listens = "ssh user@target 'ss -ltn'"
 	capture := ws
 	capture.RefuseMentions = true
@@ -171,6 +177,7 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 	}
 	for cmd, ws := range map[string]Workspace{
 		strings.Replace(far, "target", "in.htb", 1):     ws,
+		strings.Replace(payload, "target", "in.htb", 1): ws,
 		strings.Replace(listens, "target", "in.htb", 1): capture,
 		"curl http://in.htb:8000/":                      capture,
 	} {

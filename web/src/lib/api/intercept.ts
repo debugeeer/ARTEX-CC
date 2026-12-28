@@ -48,6 +48,9 @@ export interface Approval {
   // Programs of the command that run a script ARTEX does not read.
   files_unread?: string[]
   files_same_name?: boolean
+  // Hosts outside the scope named in what the call sends to sent_to.
+  mentions?: string[]
+  sent_to?: string[]
   status: ApprovalStatus
   decided_by: string
   decided_at: string

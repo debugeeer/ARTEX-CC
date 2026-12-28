@@ -28,6 +28,7 @@ import { ScrollTable } from '../components/ScrollTable'
 import { TableSkeleton } from '../components/skeletons/TableSkeleton'
 import { TimeAgo } from '../components/TimeAgo'
 import { ApprovalFiles } from '../components/ApprovalFiles'
+import { ApprovalMentions } from '../components/ApprovalMentions'
 import { StatusBadge } from '../components/StatusBadge'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
@@ -447,7 +448,7 @@ function ApprovalsTab() {
         <EmptyState
           icon={ShieldCheck}
           title={filter === 'all' ? 'No approvals yet' : filter === 'pending' ? 'Nothing is waiting for approval' : 'No decisions yet'}
-          description="Tool calls that match an ask rule wait here until you approve or deny them."
+          description="Tool calls that match an ask rule, or send a target text that names a host outside the scope, wait here until you approve or deny them."
           className="border"
         />
       )}
@@ -473,9 +474,10 @@ function ApprovalsTab() {
                     onOpen={() => setOpened({ id: a.id, pending: a.status === 'pending' })}
                     onDeny={() => decide.mutate({ id: a.id, action: 'deny' })}
                   />
-                  {(a.files || (a.status === 'pending' && a.files_unread)) && (
+                  {(a.files || a.mentions || (a.status === 'pending' && a.files_unread)) && (
                     <TableRow className={cn(a.status !== 'pending' && 'opacity-70')}>
                       <TableCell colSpan={5} className="px-3 pt-0">
+                        <ApprovalMentions hosts={a.mentions} sentTo={a.sent_to} />
                         <ApprovalFiles id={a.id} files={a.files} notes={a.files_notes} unread={a.files_unread} sameName={a.files_same_name} pending={a.status === 'pending'} />
                       </TableCell>
                     </TableRow>
@@ -500,6 +502,7 @@ function ApprovalsTab() {
             </AlertDialogHeader>
             <ScrollToRead className="max-h-[60vh] space-y-2 text-sm">
               <ApprovalRequest toolName={shown.tool_name} input={shown.tool_input} dir={shown.dir} />
+              <ApprovalMentions hosts={shown.mentions} sentTo={shown.sent_to} />
               <ApprovalFiles
                 id={shown.id}
                 files={shown.files}

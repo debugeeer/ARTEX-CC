@@ -90,6 +90,7 @@ var (
 	// localBefore and localAfter match what may stand around such a word.
 	localBefore   = regexp.MustCompile(`(?:^|[\s=,;&|"'()\[{<>]|(?:^|[^\w./])//)$`)
 	localAfter    = regexp.MustCompile(`^(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5]?[0-9]{1,4}))?(?:$|[ \t/&"'\]}<>]|[,;|)](?:$|[ \t"'\]}&]))`)
+	agentVersion  = regexp.MustCompile(`((?:^|[\s(;])(?:Chrome|HeadlessChrome|Chromium|CriOS|Edge?|EdgA|OPR|Vivaldi|YaBrowser|SamsungBrowser|Electron)/)[0-9]+(?:\.[0-9]+){3}($|[\s);,])`)
 	otherHostMark = regexp.MustCompile(`(?i)[@\\]|%(?:25)*(?:40|5c)|&(?:#|[a-z][a-z0-9]*;)`)
 )
 
@@ -99,18 +100,23 @@ var metadataNames = []string{"instance-data.ec2.internal", "metadata.google.inte
 // mention is a part of a command line that no program it runs connects to, or
 // loopback that ssh resolves on its destination, with what stands in for it.
 // sent is set for text curl sends to its host, and option when that is in the
-// curl command itself: prefix is then what is kept
-// before it in the word, and value the text itself, or the body of a heredoc.
+// curl command itself: prefix is then what is kept before it in the word. value
+// is the text itself, or the body of a heredoc. agent is set for a User-Agent.
 type mention struct {
 	start, end    int
 	text          string
 	sent, body    bool
 	option        bool
+	agent         bool
 	prefix, value string
 }
 
-// word is m with value in place of its own.
+// word is m with value in place of its own, and the versions of a User-Agent,
+// such as Chrome/120.0.0.0, cut short, since they read like addresses.
 func (m mention) word(value string) string {
+	if m.agent {
+		value = agentVersion.ReplaceAllString(agentVersion.ReplaceAllString(value, "${1}1${2}"), "${1}1${2}")
+	}
 	if m.body {
 		return value
 	}
@@ -185,14 +191,16 @@ func (m *mentionScan) sends() bool {
 }
 
 // mentioned is what a command sends to hosts it connects to, to, that names
-// other hosts outside the scope.
+// other hosts outside the scope. ask is set when one of them may be another
+// machine than the reader or its cloud, so the operator has to approve it.
 type mentioned struct {
 	hosts, to []string
+	ask       bool
 }
 
 // check runs the gate again on the command without its mentions, with refused
 // as its scope check. It returns those of left, the targets outside the scope,
-// that the command may connect to, and what curl sends that needs no approval.
+// that the command may connect to, and what curl sends when none is left.
 func (m *mentionScan) check(ctx context.Context, left []refusal, refused func(shellCommand) ([]refusal, error)) ([]refusal, mentioned, error) {
 	again := func(line string) (out []refusal, ok bool, err error) {
 		sc := newShellCommand(ctx, line, m.c.ws)
@@ -230,9 +238,10 @@ func (m *mentionScan) check(ctx context.Context, left []refusal, refused func(sh
 		sent.hosts = append(sent.hosts, r.target)
 	}
 	out, ok, err = again(m.unsent(sent.to[0]))
-	if !ok || len(out) > 0 || m.doubt() || slices.ContainsFunc(sent.hosts, func(h string) bool { return !ownHost(h) }) {
+	if err != nil {
 		return left, mentioned{}, err
 	}
+	sent.ask = !ok || len(out) > 0 || m.doubt() || slices.ContainsFunc(sent.hosts, func(h string) bool { return !ownHost(h) })
 	return nil, sent, nil
 }
 
@@ -248,8 +257,9 @@ func stray(target string, targets []string) bool {
 func (m *mentionScan) allText() string { return m.rewritten(func(f mention) string { return f.text }) }
 
 // unsent is the command line with the mentions replaced that curl does not
-// send. With to, the host it sends the others to, the addresses in them that
-// certainly mean that host itself or its cloud are replaced by it.
+// send, and User-Agent versions. With to, the host it sends the others to, the
+// addresses in them that certainly mean that host itself or its cloud are
+// replaced by it.
 func (m *mentionScan) unsent(to string) string {
 	return m.rewritten(func(f mention) string {
 		switch {
@@ -257,6 +267,8 @@ func (m *mentionScan) unsent(to string) string {
 			return f.text
 		case to != "":
 			return f.word(replaceLocal(f.value, to))
+		case f.agent:
+			return f.word(f.value)
 		}
 		return m.line[f.start:f.end]
 	})
@@ -298,8 +310,8 @@ func (m *mentionScan) segment(seg segment) bool {
 }
 
 // words is seg's literal words past its redirections, whether it writes to a
-// file, and whether it writes to notes only. It fails on an expansion, on input but a heredoc, and on output
-// anywhere but to a plain relative path.
+// file, and whether it writes to notes only. It fails on an expansion, on
+// input but a heredoc, and on output anywhere but to a plain relative path.
 func (m *mentionScan) words(seg segment) (words []mentionWord, writes, notes, ok bool) {
 	if seg.subst || seg.list || seg.limited != "" || len(seg.substs) > 0 || len(seg.raw) != len(seg.spans) {
 		return nil, false, false, false
@@ -385,8 +397,8 @@ func (m *mentionScan) textProgram(name string, args []mentionWord, options *rege
 // curlCommand finds what curl sends to the host of its URLs: the values of
 // headers, cookies and data, and the URLs' queries.
 func (m *mentionScan) curlCommand(args []mentionWord) bool {
-	send := func(w mentionWord, prefix, value string) {
-		f := mention{start: w.start, end: w.end, sent: true, option: true, prefix: prefix, value: value}
+	send := func(w mentionWord, prefix, value string, agent bool) {
+		f := mention{start: w.start, end: w.end, sent: true, option: true, agent: agent, prefix: prefix, value: value}
 		f.text = f.word("x")
 		m.found = append(m.found, f)
 	}
@@ -422,7 +434,7 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 			}
 			m.urls = append(m.urls, host)
 			if url != flag {
-				send(a, url, flag[len(url):])
+				send(a, url, flag[len(url):], false)
 			}
 			continue
 		}
@@ -459,17 +471,17 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 			if name == "" || breaks {
 				return false
 			}
-			send(a, prefix+name, value[len(name):])
+			send(a, prefix+name, value[len(name):], strings.EqualFold(name, "User-Agent:"))
 		case curlLine:
 			if breaks {
 				return false
 			}
-			send(a, prefix, value)
+			send(a, prefix, value, flag == "-A" || flag == "--user-agent")
 		case curlData:
 			// curl adds one --json right after another.
 			m.joined = m.joined || flag == "--json" && json
 			json = json || flag == "--json"
-			send(a, prefix, value)
+			send(a, prefix, value, false)
 		default:
 			return false
 		}
@@ -479,9 +491,9 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 
 // replaceLocal is s, text sent to host to, with to in place of the addresses
 // and names that can only mean the host that reads them or its cloud: loopback,
-// link-local and metadata services. It keeps one that is not plainly on its own, one with an octal
-// part, which some readers take for decimal, and all of them where an @ or a
-// backslash may have the reader take another host.
+// link-local and metadata services. It keeps one that is not plainly on its
+// own, one with an octal part, which some readers take for decimal, and all of
+// them where an @ or a backslash may have the reader take another host.
 func replaceLocal(s, to string) string {
 	if otherHostMark.MatchString(s) {
 		return s
