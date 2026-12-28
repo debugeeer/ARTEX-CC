@@ -499,7 +499,7 @@ func TestCaptureGateAdviceAfterSwitch(t *testing.T) {
 		}
 		return msg
 	}
-	if got := refusal(1, "nmap 10.0.0.1"); !strings.HasSuffix(got, scopeAdvice) {
+	if got := refusal(1, "nmap 10.0.0.1"); !strings.Contains(got, scopeAdvice) {
 		t.Errorf("on the served engagement = %q", got)
 	}
 	got := refusal(7, "nmap 10.0.0.1")
@@ -544,7 +544,7 @@ func TestScopeAdviceFollowsActiveEngagement(t *testing.T) {
 		return d.Reason
 	}
 
-	if got := refusal("nmap 10.0.0.1"); !strings.HasSuffix(got, "or add them with add_task_scope and wait for approval.") {
+	if got := refusal("nmap 10.0.0.1"); !strings.Contains(got, scopeAdvice) {
 		t.Errorf("on the served engagement = %q", got)
 	}
 	active = 7

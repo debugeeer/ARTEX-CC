@@ -123,7 +123,7 @@ func TestServeSetsScopeCeiling(t *testing.T) {
 		}
 	}
 	want := fmt.Sprintf("what add_task_scope adds to engagement %d cannot be approved there", created.TaskID)
-	if text := call("capture_command_output", map[string]any{"command": "curl -s http://127.0.0.9:1/"}); !strings.Contains(text, want) {
+	if text := call("capture_command_output", map[string]any{"command": "curl -s http://3221225985:1/"}); !strings.Contains(text, want) {
 		t.Errorf("capture_command_output after a switch: %s, want %s", text, want)
 	}
 }

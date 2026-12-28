@@ -1574,25 +1574,25 @@ func (a *API) adviseServed(ctx context.Context, msg string) string {
 		return msg
 	}
 	active := a.activeEng()
-	refusal, ok := strings.CutSuffix(msg, scopeAdvice)
+	refusal, rest, ok := strings.Cut(msg, scopeAdvice)
 	if !ok || active == a.taskID {
 		return msg
 	}
 	return refusal + fmt.Sprintf("chat commands are checked against engagement %d, which serve started with, while add_task_scope adds to engagement %d, the active one, and does not help here. "+
-		"Ask the operator to add the targets to engagement %d on the web UI Scope page, or to %s.", a.taskID, active, a.taskID, restartServeOn(ctx, a.store, active))
+		"Ask the operator to add the targets to engagement %d on the web UI Scope page, or to %s.", a.taskID, active, a.taskID, restartServeOn(ctx, a.store, active)) + rest
 }
 
 // adviseCapture replaces the scopeAdvice in msg, the refusal of a command
 // checked against engagement taskID, when serve started with another one:
 // the operator cannot approve taskID's entries there.
 func adviseCapture(ctx context.Context, store tools.Store, msg string, taskID, served int64) string {
-	refusal, ok := strings.CutSuffix(msg, scopeAdvice)
+	refusal, rest, ok := strings.Cut(msg, scopeAdvice)
 	if !ok || served <= 0 || taskID == served {
 		return msg
 	}
 	return refusal + fmt.Sprintf("this command is checked against engagement %d, the active one, within the scope of engagement %d, which serve started with. "+
 		"The web UI Scope page shows only engagement %d, so what add_task_scope adds to engagement %d cannot be approved there. Ask the operator to %s.",
-		taskID, served, served, taskID, restartServeOn(ctx, store, taskID))
+		taskID, served, served, taskID, restartServeOn(ctx, store, taskID)) + rest
 }
 
 func restartServeOn(ctx context.Context, store tools.Store, taskID int64) string {
@@ -1653,7 +1653,7 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	if err != nil {
 		return failed(err)
 	}
-	var denied, lists []string
+	var denied, local, lists []string
 	for i, c := range checks {
 		if c.InScope {
 			continue
@@ -1670,18 +1670,21 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 		} else if minted {
 			continue
 		}
-		denied = append(denied, fmt.Sprintf("%s (%s)", shownName(targets[i]), c.Reason))
+		to := &denied
+		if loopbackTarget(targets[i]) {
+			to = &local
+		}
+		*to = append(*to, fmt.Sprintf("%s (%s)", shownName(targets[i]), c.Reason))
 	}
 	if len(lists) > 0 {
 		msg := fmt.Sprintf("Blocked by the ARTEX scope gate: %s. A list of more than %d addresses is checked as one range from the lowest to the highest, and that range does not lie wholly inside the approved scope. Split the list into files of at most %d targets, or by the ranges the scope covers.", strings.Join(lists, "; "), maxScopeTargets, maxScopeTargets)
-		if len(denied) > 0 {
+		if denied = append(denied, local...); len(denied) > 0 {
 			msg += " Also not in scope: " + strings.Join(denied, "; ") + "."
 		}
 		return msg, checkedCommand{}, nil
 	}
-	if len(denied) > 0 {
-		return "Blocked by the ARTEX scope gate: " + strings.Join(denied, "; ") +
-			". Only targets in the approved engagement scope may be named; " + scopeAdvice, checkedCommand{}, nil
+	if len(denied) > 0 || len(local) > 0 {
+		return outOfScope(denied, local), checkedCommand{}, nil
 	}
 	if leave, err = gateChecks.enter(gctx, stop, ws.Caller); err != nil {
 		leave = func() {}
@@ -1695,6 +1698,36 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 		return failed(err)
 	}
 	return "", checked, nil
+}
+
+// outOfScope is why a command that names targets outside the scope may not
+// run: denied, and local, those that are this server's loopback.
+func outOfScope(denied, local []string) string {
+	msg := "Blocked by the ARTEX scope gate: "
+	if len(denied) > 0 {
+		msg += strings.Join(denied, "; ") + ". If the command is meant to connect there, " + scopeAdvice + " If it is only text in the command, such as a payload, a header or a reference link, do not add it to the scope: the gate cannot tell such text from a target. Leave it out where the work does not need it, and otherwise tell the operator which test stays open."
+	}
+	if len(local) == 0 {
+		return msg
+	}
+	if len(denied) > 0 {
+		msg += " Also blocked: "
+	}
+	return msg + strings.Join(local, "; ") + ". The gate takes loopback for this ARTEX server itself, also in a command that ssh runs on a target and in plain text. Do not add it with add_task_scope: the gate would then let every later command reach the services on this server. For a service on a target, use the target's own address if the service listens there too, which ssh user@target 'ss -ltn' shows. If the command needs a service on this server, such as a tunnel, a listener or a proxy, only the operator can decide to approve loopback: say what it is for. If it is only text, leave it out. Tell the operator what stays open, and go on with other work."
+}
+
+// loopbackTarget reports whether t, a target as targets lists it, is a
+// loopback name, address, block or range.
+func loopbackTarget(t string) bool {
+	if t == "localhost" || strings.HasSuffix(t, ".localhost") {
+		return true
+	}
+	if lo, hi, ok := strings.Cut(t, "-"); ok {
+		return loopbackTarget(lo) && loopbackTarget(hi)
+	}
+	t, _, _ = strings.Cut(t, "/")
+	a, ok := hostAddr(t)
+	return ok && a.Unmap().IsLoopback()
 }
 
 // gateTimeout bounds one command's check, which otherwise runs as long as
