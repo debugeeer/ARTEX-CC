@@ -711,7 +711,7 @@ The bare domain, `oob.example.com`, is not enough: it matches only that host, an
 
 ### Scope gate exception
 
-Once an engagement has scope rules, the [chat-shell scope gate](/docs/web-ui/) and `capture_command_output` refuse a command that names a host outside the approved scope. A command may still name a host carrying one of **this engagement's own** minted correlation subdomains, so an agent can plant its callback domain in a payload. The exception is narrow: it matches only the exact 33-character subdomains this engagement minted with `oob_url` (looked up in the `oob_tokens` table), not the bare interactsh domain or a wildcard under it. A minted subdomain embeds a correlation id unique to this server registration, so it cannot stand in for a real target.
+Once an engagement has scope rules, the [chat-shell scope gate](/docs/web-ui/) and `capture_command_output` refuse a command that names a host outside the approved scope, unless a chat command [only mentions it](/docs/web-ui/#hosts-a-command-only-mentions). A command may still name a host carrying one of **this engagement's own** minted correlation subdomains, so an agent can plant its callback domain in a payload. The exception is narrow: it matches only the exact 33-character subdomains this engagement minted with `oob_url` (looked up in the `oob_tokens` table), not the bare interactsh domain or a wildcard under it. A minted subdomain embeds a correlation id unique to this server registration, so it cannot stand in for a real target.
 
 ## Proxy CA trust
 

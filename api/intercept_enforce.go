@@ -1625,11 +1625,20 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 		}
 		return "", checkedCommand{}, err
 	}
-	leave, err := gateChecks.enter(gctx, stop, ws.Caller)
-	if err != nil {
+	leave := func() {}
+	defer func() { leave() }()
+	// enter takes the check's one slot, giving back the one it holds.
+	enter := func() error {
+		leave()
+		l, err := gateChecks.enter(gctx, stop, ws.Caller)
+		if err == nil {
+			leave = l
+		}
+		return err
+	}
+	if err := enter(); err != nil {
 		return failed(err)
 	}
-	defer func() { leave() }()
 	sc := newShellCommand(gctx, cmd, ws)
 	if sc.err != nil {
 		return failed(sc.err)
@@ -1642,53 +1651,55 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	} else if msg != "" {
 		return msg, checkedCommand{}, nil
 	}
-	targets := sc.targets()
-	if len(targets) > maxScopeTargets {
+	if len(sc.targets()) > maxScopeTargets {
 		return fmt.Sprintf("Blocked by the ARTEX scope gate: this command and the scripts it runs name more than %d distinct targets, the most it checks for one command. Split the work into smaller commands.", maxScopeTargets), checkedCommand{}, nil
 	}
-	leave()
-	start := time.Now()
-	checks, err := store.CheckScope(gctx, taskID, targets)
-	lookup = time.Since(start)
+	// refused looks the targets of sc up, without a slot while it waits.
+	refused := func(sc shellCommand) ([]refusal, error) {
+		leave()
+		start := time.Now()
+		defer func() { lookup += time.Since(start) }()
+		return sc.outOfScope(store, taskID)
+	}
+	out, err := refused(sc)
 	if err != nil {
 		return failed(err)
 	}
-	var denied, local, lists []string
-	for i, c := range checks {
-		if c.InScope {
-			continue
-		}
-		if l, ok := sc.folded[targets[i]]; ok {
-			lists = append(lists, fmt.Sprintf("%s holds %d addresses, from %s", l.file, l.count, strings.Replace(targets[i], "-", " to ", 1)))
-			continue
-		}
-		// A host carrying one of this engagement's own minted correlation
-		// subdomains is the agent's out-of-band listener, not a target: allow
-		// it so a payload can plant it, though it is not in the approved scope.
-		if minted, err := store.OOBHostMinted(gctx, taskID, targets[i]); err != nil {
-			return failed(err)
-		} else if minted {
-			continue
-		}
-		to := &denied
-		if loopbackTarget(targets[i]) {
-			to = &local
-		}
-		*to = append(*to, fmt.Sprintf("%s (%s)", shownName(targets[i]), c.Reason))
-	}
-	if len(lists) > 0 {
-		msg := fmt.Sprintf("Blocked by the ARTEX scope gate: %s. A list of more than %d addresses is checked as one range from the lowest to the highest, and that range does not lie wholly inside the approved scope. Split the list into files of at most %d targets, or by the ranges the scope covers.", strings.Join(lists, "; "), maxScopeTargets, maxScopeTargets)
-		if denied = append(denied, local...); len(denied) > 0 {
-			msg += " Also not in scope: " + strings.Join(denied, "; ") + "."
-		}
+	if msg := listRefusal(out); msg != "" {
 		return msg, checkedCommand{}, nil
 	}
-	if len(denied) > 0 || len(local) > 0 {
-		return outOfScope(denied, local), checkedCommand{}, nil
-	}
-	if leave, err = gateChecks.enter(gctx, stop, ws.Caller); err != nil {
-		leave = func() {}
+	if err := enter(); err != nil {
 		return failed(err)
+	}
+	if len(out) > 0 {
+		left, text := out, []refusal(nil)
+		if m, ok := sc.mentions(); ok && len(m.found) > 0 {
+			again := newShellCommand(gctx, m.rewritten(), ws)
+			if again.err != nil {
+				return failed(again.err)
+			}
+			unread := again.denial()
+			if unread == "" {
+				if unread, err = again.secondReading(); err != nil {
+					return failed(err)
+				}
+			}
+			if unread == "" && len(again.targets()) <= maxScopeTargets {
+				if left, err = refused(again); err != nil {
+					return failed(err)
+				}
+				if err := enter(); err != nil {
+					return failed(err)
+				}
+				text = slices.DeleteFunc(slices.Clone(out), func(r refusal) bool { return slices.Contains(left, r) })
+			}
+		}
+		if len(left) > 0 && ws.RefuseMentions {
+			left, text = out, nil
+		}
+		if len(left) > 0 || ws.RefuseMentions {
+			return refusalMessage(left, text, ws.RefuseMentions), checkedCommand{}, nil
+		}
 	}
 	if err := gctx.Err(); err != nil {
 		return failed(err)
@@ -1700,20 +1711,100 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	return "", checked, nil
 }
 
-// outOfScope is why a command that names targets outside the scope may not
-// run: denied, and local, those that are this server's loopback.
-func outOfScope(denied, local []string) string {
+// refusal is a target outside the scope, with why it is outside and the list
+// it stands for, if any.
+type refusal struct {
+	target, reason string
+	list           foldedList
+}
+
+// outOfScope lists the targets of sc outside the scope of task taskID.
+func (sc shellCommand) outOfScope(store tools.Store, taskID int64) ([]refusal, error) {
+	targets := sc.targets()
+	checks, err := store.CheckScope(sc.ctx, taskID, targets)
+	if err != nil {
+		return nil, err
+	}
+	var out []refusal
+	for i, c := range checks {
+		if c.InScope {
+			continue
+		}
+		list := sc.folded[targets[i]]
+		if list.count == 0 {
+			// A host carrying one of this engagement's own minted correlation
+			// subdomains is the agent's out-of-band listener, not a target: allow
+			// it so a payload can plant it, though it is not in the approved scope.
+			if minted, err := store.OOBHostMinted(sc.ctx, taskID, targets[i]); err != nil {
+				return nil, err
+			} else if minted {
+				continue
+			}
+		}
+		out = append(out, refusal{targets[i], c.Reason, list})
+	}
+	return out, nil
+}
+
+// listRefusal is why a command may not run when out holds a list of targets
+// checked as one range, or empty.
+func listRefusal(out []refusal) string {
+	var lists, others []string
+	for _, r := range out {
+		if r.list.count > 0 {
+			lists = append(lists, fmt.Sprintf("%s holds %d addresses, from %s", r.list.file, r.list.count, strings.Replace(r.target, "-", " to ", 1)))
+		} else {
+			others = append(others, r.String())
+		}
+	}
+	if len(lists) == 0 {
+		return ""
+	}
+	msg := fmt.Sprintf("Blocked by the ARTEX scope gate: %s. A list of more than %d addresses is checked as one range from the lowest to the highest, and that range does not lie wholly inside the approved scope. Split the list into files of at most %d targets, or by the ranges the scope covers.", strings.Join(lists, "; "), maxScopeTargets, maxScopeTargets)
+	if len(others) > 0 {
+		msg += " Also not in scope: " + strings.Join(others, "; ") + "."
+	}
+	return msg
+}
+
+func (r refusal) String() string { return fmt.Sprintf("%s (%s)", shownName(r.target), r.reason) }
+
+// refusalMessage is why a command that names targets outside the scope may not
+// run: left, those it may connect to, and text, those it only mentions or that
+// are a target's own loopback, which only capture refuses.
+func refusalMessage(left, text []refusal, capture bool) string {
+	var remote, local, free []string
+	for _, r := range left {
+		if loopbackTarget(r.target) {
+			local = append(local, r.String())
+		} else {
+			remote = append(remote, r.String())
+		}
+	}
+	for _, r := range text {
+		free = append(free, shownName(r.target))
+	}
 	msg := "Blocked by the ARTEX scope gate: "
-	if len(denied) > 0 {
-		msg += strings.Join(denied, "; ") + ". If the command is meant to connect there, " + scopeAdvice + " If it is only text in the command, such as a payload, a header or a reference link, do not add it to the scope: the gate cannot tell such text from a target. Leave it out where the work does not need it, and otherwise tell the operator which test stays open."
+	if len(left) == 0 {
+		return msg + strings.Join(free, ", ") + ". The command only mentions that, or reaches a target's own loopback over ssh, and capture_command_output refuses both. Do not add it to the scope for this. In a chat, run the same command with the Bash tool. Otherwise leave it out, or tell the operator what stays open."
 	}
-	if len(local) == 0 {
-		return msg
+	if len(remote) > 0 {
+		msg += strings.Join(remote, "; ") + ". If the command is meant to connect there, " + scopeAdvice + " If it is only text in the command, such as a payload, a header or a reference link, do not add it to the scope: the gate could not tell that here. Leave it out where the work does not need it, and otherwise tell the operator which test stays open."
 	}
-	if len(denied) > 0 {
-		msg += " Also blocked: "
+	if len(local) > 0 {
+		if len(remote) > 0 {
+			msg += " Also blocked: "
+		}
+		reach := "run the client there with a plain ssh command, as in ssh user@target 'curl -s http://127.0.0.1:8000/', without a tunnel, a jump host, an ssh config file or a variable."
+		if capture {
+			reach = "use the target's own address if the service listens there too, which ssh user@target 'ss -ltn' shows."
+		}
+		msg += strings.Join(local, "; ") + ". The gate takes this for the ARTEX server itself. Do not add it with add_task_scope: the gate would then let every later command reach the services on this server. For a service on a target, " + reach + " If the command needs a service on this server, such as a tunnel, a listener or a proxy, only the operator can decide to approve loopback: say what it is for. If it is only text, leave it out. Tell the operator what stays open, and go on with other work."
 	}
-	return msg + strings.Join(local, "; ") + ". The gate takes loopback for this ARTEX server itself, also in a command that ssh runs on a target and in plain text. Do not add it with add_task_scope: the gate would then let every later command reach the services on this server. For a service on a target, use the target's own address if the service listens there too, which ssh user@target 'ss -ltn' shows. If the command needs a service on this server, such as a tunnel, a listener or a proxy, only the operator can decide to approve loopback: say what it is for. If it is only text, leave it out. Tell the operator what stays open, and go on with other work."
+	if len(free) > 0 {
+		msg += " Not a reason for the refusal, and in no need of approval, since the command only mentions it or reaches it over ssh on a target: " + strings.Join(free, ", ") + "."
+	}
+	return msg
 }
 
 // loopbackTarget reports whether t, a target as targets lists it, is a
@@ -1805,9 +1896,10 @@ func (sc shellCommand) denial() string {
 
 // captureWorkspace is where a capture_command_output command runs per ec:
 // in the server's directory, which is also its HOME when it drops to ec's
-// ids, and else with the server's own HOME.
+// ids, and else with the server's own HOME. It refuses hosts a command only
+// mentions, since no operator may be there to ask and the tool refuses them.
 func captureWorkspace(ec tools.ExecConfig) Workspace {
-	ws := Workspace{Drop: ec.Drop, UID: ec.UID, GID: ec.GID, Proxies: ec.Proxies}
+	ws := Workspace{Drop: ec.Drop, UID: ec.UID, GID: ec.GID, Proxies: ec.Proxies, RefuseMentions: true}
 	if !ec.Drop {
 		ws.Home = os.Getenv("HOME")
 	}

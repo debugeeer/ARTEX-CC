@@ -10,6 +10,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 - The message for a chat or `capture_command_output` command that names a host outside the scope says to add the host only if the command is meant to connect there, not when it is only text such as a payload or a header (#868). For `127.0.0.1` and `localhost` it no longer suggests the scope, which would let every later command reach services on the ARTEX server itself, and says what to do instead.
+- A chat command that only searches, prints or notes down text, such as `grep -rn 'https://api.example.com' src/` or `echo 'See https://owasp.org/' >> notes.md`, is no longer blocked for a host outside the scope in that text (#868). Neither is loopback in a command that a plain `ssh` runs on a host in scope, as in `ssh user@target 'curl http://127.0.0.1:8000/'`. See [Hosts a command only mentions](https://artex-cc.com/docs/web-ui/#hosts-a-command-only-mentions). `capture_command_output` still blocks both.
 
 ### Fixed
 - `ingest_scanner_output` stores the address that httpx reports in `host_ip` as the service's IP (#856). Since httpx 1.7.3 the `host` field holds the host name, and that was stored as the IP. Output of older versions still works, and a service with no address in the output is imported without an IP. Importing output that has the address again corrects services stored with a host name.

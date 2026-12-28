@@ -109,6 +109,7 @@ func TestShownKeepsWholeCharacters(t *testing.T) {
 }
 
 func TestShellGateOutOfScopeMessage(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	ws := Workspace{Root: root, Cwd: root}
 	store := &mockStore{inScope: []string{"in.htb"}}
@@ -122,7 +123,7 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 	}
 	const (
 		approve  = scopeAdvice
-		loopback = "The gate takes loopback for this ARTEX server itself"
+		loopback = "The gate takes this for the ARTEX server itself"
 		keepOut  = "Do not add it with add_task_scope"
 	)
 	for _, c := range []struct {
@@ -141,7 +142,7 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 		{"nmap 127.0.0.0/8", []string{"127.0.0.0/8 ("}, false, true},
 		{"nmap 127.0.0.1-5", []string{"127.0.0.1-127.0.0.5 ("}, false, true},
 		{"curl -H 'X-Forwarded-For: 127.0.0.1' http://in.htb/", []string{"127.0.0.1 ("}, false, true},
-		{"ssh u@in.htb 'curl http://127.0.0.1:8000/'", []string{"127.0.0.1 ("}, false, true},
+		{"ssh -J u@in.htb u@in.htb 'curl http://127.0.0.1:8000/'", []string{"127.0.0.1 ("}, false, true},
 		{"ssh -N -L 8000:127.0.0.1:8000 u@in.htb", []string{"127.0.0.1 ("}, false, true},
 		{"curl --socks5-hostname 127.0.0.1:1080 http://in.htb/", []string{"127.0.0.1 ("}, false, true},
 		{"curl http://evil.com/ http://127.0.0.1/", []string{"evil.com (", "Also blocked: 127.0.0.1 ("}, true, true},
@@ -157,17 +158,30 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 		}
 	}
 
-	const listens = "ssh user@target 'ss -ltn'"
-	if msg := refusal("curl http://127.0.0.1/"); !strings.Contains(msg, listens) {
-		t.Errorf("%q does not suggest %q", msg, listens)
+	const far = "ssh user@target 'curl -s http://127.0.0.1:8000/'"
+	if msg := refusal("curl http://127.0.0.1/"); !strings.Contains(msg, far) {
+		t.Errorf("%q does not suggest %q", msg, far)
 	}
-	for _, cmd := range []string{
-		strings.Replace(listens, "target", "in.htb", 1),
-		"curl http://in.htb:8000/",
-		"curl http://in.htb/",
+	const listens = "ssh user@target 'ss -ltn'"
+	capture := ws
+	capture.RefuseMentions = true
+	msg, _, err := checkCommand(t.Context(), store, 1, "curl http://127.0.0.1/", capture)
+	if err != nil || !strings.Contains(msg, listens) || strings.Contains(msg, far) {
+		t.Errorf("for capture_command_output, %q does not suggest only %q (%v)", msg, listens, err)
+	}
+	for cmd, ws := range map[string]Workspace{
+		strings.Replace(far, "target", "in.htb", 1):     ws,
+		strings.Replace(listens, "target", "in.htb", 1): capture,
+		"curl http://in.htb:8000/":                      capture,
 	} {
-		if msg := refusal(cmd); msg != "" {
-			t.Errorf("the suggested %s is refused: %s", cmd, msg)
+		if msg, _, err := checkCommand(t.Context(), store, 1, cmd, ws); err != nil || msg != "" {
+			t.Errorf("the suggested %s is refused: %s %v", cmd, msg, err)
 		}
+	}
+
+	msg = refusal("grep http://a.evil.com/ f; ssh u@in.htb 'curl http://b.evil.com/ http://127.0.0.1/'")
+	if approve, free, ok := strings.Cut(msg, "in no need of approval"); !ok || !strings.Contains(approve, "b.evil.com (") ||
+		strings.Contains(approve, "a.evil.com (") || strings.Contains(approve, "127.0.0.1 (") || !strings.HasSuffix(free, ": a.evil.com, 127.0.0.1.") {
+		t.Errorf("a command that connects to one host and mentions others: %q", msg)
 	}
 }

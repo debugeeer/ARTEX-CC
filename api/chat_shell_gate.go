@@ -38,7 +38,8 @@ import (
 // none of these when it has no executor ids. Proxies are the host:port
 // addresses of the recording proxy and the SOCKS5 listener, which a command
 // may name without them counting as targets. Caller is whose check it is, as
-// gateSlots counts them.
+// gateSlots counts them. RefuseMentions has the gate refuse a host the command
+// only mentions like one it connects to.
 type Workspace struct {
 	Root     string
 	Cwd      string
@@ -47,6 +48,8 @@ type Workspace struct {
 	UID, GID int
 	Proxies  []string
 	Caller   string
+
+	RefuseMentions bool
 }
 
 // commandWorkspace is conversation id's workspace, with cwd, the directory
