@@ -7,7 +7,7 @@ sidebar:
 
 ARTEX writes one set of names: OpenTelemetry semantic conventions where they exist and `artex.*` for everything else. It emits no alias fields, so rename in your shipper or parser, or at search time, when a backend expects another schema.
 
-This page covers audit schema version `1.3`, the `artex.schema_version` on each record. A minor version only adds fields, events or values, so the tables also hold for earlier 1.x records. A test fails when the version above is out of date or a field in the JSON Schema is not listed here. It does not check that a mapping is right. See [Compatibility](/docs/audit-schema/#compatibility).
+This page covers audit schema version `1.4`, the `artex.schema_version` on each record. A minor version only adds fields, events or values, so the tables also hold for earlier 1.x records. A test fails when the version above is out of date or a field in the JSON Schema is not listed here. It does not check that a mapping is right. See [Compatibility](/docs/audit-schema/#compatibility).
 
 | Target | Version checked | Source |
 |---|---|---|
@@ -81,6 +81,7 @@ Set the categorization fields from the event:
 | `artex.tool_call` | `event` | `api` | `change` when `artex.tool.mutating` is true, else `access` |
 | `artex.alert` | `alert` | `intrusion_detection` | `denied` when `artex.policy_action` is `block` or `artex.egress.action` is `refused` or `dropped`, else `info` |
 | `artex.claude_login` | `event` | `authentication` | `start` when the outcome is `started`, else `end`; `info` for `removed` |
+| `artex.scope_mention` | `event` | `process` | `allowed` |
 | Others | `event` | | |
 
 ### HTTP and model requests
@@ -367,7 +368,7 @@ The class requires `src_endpoint`, and a tool call record has no client address.
 
 `span_id`, `artex.truncated` (`metadata.is_truncated` from 1.6), `service.instance.id`, `deployment.environment`, `gen_ai.operation.name`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.usage.cache_read.input_tokens`, `gen_ai.usage.cache_creation.input_tokens`, `security_rule.reference`, `artex.alert.sample_hosts`, `artex.egress.pinned_addresses`, `artex.oob.protocol`, and the fields in [No counterpart in any schema](#no-counterpart-in-any-schema). Put them in `unmapped`. In 1.3 to 1.8 the model fields go there too.
 
-`artex.oob`, `artex.claude_login`, `artex.heartbeat`, `artex.audit_config` and `artex.audit_pruned` are not mapped here, so `artex.claude_login.outcome` has no counterpart either.
+`artex.oob`, `artex.claude_login`, `artex.scope_mention`, `artex.heartbeat`, `artex.audit_config` and `artex.audit_pruned` are not mapped here, so `artex.claude_login.outcome` has no counterpart either.
 
 ## CrowdStrike CPS
 
@@ -545,6 +546,7 @@ Keep these under their own names, or in the target's place for unmapped fields.
 - **Heartbeat:** `artex.heartbeat.interval_s`, `artex.heartbeat.uptime_s`, `artex.heartbeat.events_total`, `artex.heartbeat.dropped_total`, `artex.heartbeat.write_errors_total`.
 - **Audit log:** `artex.audit_config.hash`, `artex.audit_config.retention_s`, `artex.audit_config.max_bytes`, `artex.audit_pruned.store`, `artex.audit_pruned.before`, `artex.audit_pruned.records`, `artex.audit_pruned.files`, `artex.audit_pruned.body_files`, `artex.audit_pruned.bytes`, `artex.audit_pruned.oldest_kept`.
 - **Sign-ins:** `artex.claude_login.account_id`, `artex.claude_login.label`, `artex.claude_login.method`, `artex.claude_login.mode`, `artex.claude_login.kind`.
+- **Scope mentions:** `artex.scope_mention.hosts`, `artex.scope_mention.sent_to`, `artex.scope_mention.conversation_id`, `artex.scope_mention.decision`. The hosts were named in text, not contacted, so do not map them to a destination.
 - **Reserved:** `agent_id`, `parent_agent_id`, `artex.signals`, `artex.hook.event_name`, `artex.hook.decision`, `artex.hook.command_hmac`.
 
 Agent ids are per-run Claude Code ids. Do not map them to `gen_ai.agent.id`, which names a stable agent, or to ECS `agent.*`, which names the shipper.

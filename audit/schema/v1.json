@@ -40,7 +40,8 @@
         "artex.heartbeat",
         "artex.audit_config",
         "artex.audit_pruned",
-        "artex.claude_login"
+        "artex.claude_login",
+        "artex.scope_mention"
       ]
     },
     "body": { "description": "Short human summary; for alerts, the reason.", "type": "string" },
@@ -212,7 +213,12 @@
     "artex.claude_login.method": { "enum": ["claudeai", "console", "sso"] },
     "artex.claude_login.mode": { "enum": ["local", "sidecar"] },
     "artex.claude_login.outcome": { "enum": ["started", "success", "failure", "timeout", "canceled", "removed"] },
-    "artex.claude_login.kind": { "enum": ["login", "api_key"] }
+    "artex.claude_login.kind": { "enum": ["login", "api_key"] },
+
+    "artex.scope_mention.hosts": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+    "artex.scope_mention.sent_to": { "type": "array", "items": { "type": "string" } },
+    "artex.scope_mention.conversation_id": { "type": "string" },
+    "artex.scope_mention.decision": { "enum": ["allowed", "approved"] }
   },
   "patternProperties": {
     "^artex\\.attribution\\.[a-z0-9_]+_source$": { "type": "string" },
@@ -304,6 +310,10 @@
     {
       "if": { "$ref": "#/$defs/untruncated", "properties": { "event_name": { "const": "artex.claude_login" } } },
       "then": { "required": ["artex.claude_login.outcome", "artex.claude_login.label"] }
+    },
+    {
+      "if": { "$ref": "#/$defs/untruncated", "properties": { "event_name": { "const": "artex.scope_mention" } } },
+      "then": { "required": ["artex.scope_mention.hosts", "artex.scope_mention.conversation_id", "artex.scope_mention.decision", "gen_ai.tool.name"] }
     },
     {
       "if": { "required": ["artex.alert.severity"], "properties": { "artex.alert.severity": { "enum": ["info", "notice"] } } },

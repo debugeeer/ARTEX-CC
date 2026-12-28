@@ -54,6 +54,7 @@ type API struct {
 	approvals       approvalWaiters
 	archiveFailing  atomic.Bool
 	stateFiles      stateFileNotices
+	audit           tools.AuditEmitter
 	approvalTimeout time.Duration
 
 	authRequired bool
@@ -92,10 +93,11 @@ func WithClaudeLoginUnavailable(reason string) Option {
 	return func(a *API) { a.loginUnavailable = reason }
 }
 
-// WithAudit sets the audit emitter for login and account events.
+// WithAudit sets the audit emitter for login, account and scope events.
 func WithAudit(a tools.AuditEmitter) Option {
 	return func(api *API) {
 		if a != nil {
+			api.audit = a
 			api.loginAudit = &claudeLoginAuditor{emit: a}
 		}
 	}

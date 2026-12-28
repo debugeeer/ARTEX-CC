@@ -22,7 +22,7 @@ ARTEX does not contain any vendor client. It writes the [audit log](/docs/config
 | File | Records |
 |---|---|
 | `target.jsonl` | `artex.http` for every exchange the recording proxy records, `artex.tunnel` for a host it passes through unrecorded, `artex.tcp` for every stream the SOCKS5 listener relays, `artex.oob` for every out-of-band callback stored, and the `scope.out`, `domain.new`, `dest.exfil`, `body.large` and `oob.unmatched` alerts |
-| `agent.jsonl` | `artex.tool_call` for every MCP tool call, `artex.claude_login` for web UI Claude sign-ins and account removals, and every other alert (`artex.alert`). Claude Code hook events are reserved in the schema but not emitted |
+| `agent.jsonl` | `artex.tool_call` for every MCP tool call, `artex.claude_login` for web UI Claude sign-ins and account removals, `artex.scope_mention` for commands that send text naming a host outside the scope, and every other alert (`artex.alert`). Claude Code hook events are reserved in the schema but not emitted |
 | `anthropic.jsonl` | `artex.model_request` for every Claude Code API exchange through the proxy: model, token counts, status, latency. The prompt appears only as a keyed hash, and bodies never |
 
 Each stream also carries `artex.heartbeat` every 60 seconds, an `artex.audit_config` record at startup and an `artex.audit_pruned` record when retention deletes files or recorded traffic. Every record carries `artex.stream`, so one pipeline can route all three. The [audit schema](/docs/audit-schema/) lists the fields of each event, and its JSON Schema and golden fixtures are what the examples on these pages were checked against.

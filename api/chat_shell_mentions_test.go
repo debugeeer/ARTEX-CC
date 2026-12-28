@@ -2,12 +2,18 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/SREsAreHumanToo/ARTEX-CC/audit"
+	"github.com/SREsAreHumanToo/ARTEX-CC/audit/schematest"
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
 )
 
@@ -261,4 +267,257 @@ func TestMentionsAreOneCheck(t *testing.T) {
 	if msg, _, err := checkCommand(t.Context(), store, 1, cmd, ws); err != nil || !strings.Contains(msg, "could not read the engagement scope within 1.5s") {
 		t.Errorf("two lookups of 800ms within 1.5s: %q %v", msg, err)
 	}
+}
+
+// sentLocal are commands that send a host in scope an address or a name every
+// machine takes for its own, with the hosts the audit log names.
+var sentLocal = map[string]string{
+	"curl -s -H 'X-Forwarded-For: 127.0.0.1' http://in.htb/admin":                                                "127.0.0.1",
+	"curl -sH'X-Real-IP:127.0.0.1' http://in.htb/admin":                                                          "127.0.0.1",
+	"curl -H 'X-Forwarded-For: 127.0.0.1, 127.0.0.2' http://in.htb/":                                             "127.0.0.1 127.0.0.2",
+	"curl -H 'Forwarded: for=127.0.0.1' -H 'X-Forwarded-Host: localhost:80' http://in.htb/":                      "127.0.0.1 localhost",
+	"curl -H 'Metadata-Flavor: Google' 'http://in.htb/f?u=http://metadata.google.internal/computeMetadata/v1/'":  "metadata.google.internal",
+	"curl -H 'Metadata: true' -d 'u=http://169.254.169.254/metadata/instance' http://in.htb/":                    "169.254.169.254",
+	"curl -H 'Cache-Control: no-cache' -H 'Accept-Encoding: gzip' 'http://in.htb/f?u=http://127.0.0.1/'":         "127.0.0.1",
+	"curl -d '{\"u\":\"http://127.0.0.1\",\"b\":1}' http://in.htb/":                                              "127.0.0.1",
+	"curl -d '{\n\"u\": \"http://127.0.0.1\",\n\"b\": [\"http://127.0.0.2\"]}' http://in.htb/":                   "127.0.0.1 127.0.0.2",
+	"ssh u@10.0.0.5 'curl http://127.0.0.1/' && curl 'http://in.htb/f?u=http://127.0.0.1/'":                      "127.0.0.1",
+	"curl -sk 'https://in.htb/f?u=http://169.254.169.254/latest/meta-data/' | head -5":                           "169.254.169.254",
+	"curl 'http://in.htb:8080/f?u=http://localhost:8080/&x=1' -o r.html":                                         "localhost",
+	"curl 'http://in.htb/f?u=http://2130706433/'":                                                                "127.0.0.1",
+	"curl 'http://in.htb/f?u=http://0x7f000001/'":                                                                "127.0.0.1",
+	"curl -d 'x=http://127.0.0.1/' http://IN.htb:80/":                                                            "127.0.0.1",
+	"curl 'http://in.htb/f?u=http://127.1/'":                                                                     "127.0.0.1",
+	"curl 'http://in.htb/f?u=http://[::ffff:127.0.0.1]/'":                                                        "127.0.0.1",
+	"curl -G http://in.htb/f --data-urlencode 'u=http://metadata.google.internal/computeMetadata/v1/'":           "metadata.google.internal",
+	"curl http://in.htb/api -H 'Content-Type: application/json' -d '{\"u\":\"http://127.0.0.1:9000/x\"}' | jq .": "127.0.0.1",
+	"curl -X POST http://10.0.0.5/ --json '{\"u\":\"http://127.0.0.1\"}' 2>/dev/null":                            "127.0.0.1",
+	"curl -e http://localhost/ -b 'u=http://127.0.0.1/' http://in.htb/":                                          "127.0.0.1 localhost",
+	"echo 'http://evil.com/' >/dev/null; curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/":                          "127.0.0.1",
+}
+
+// sentOther are commands that send a host in scope text that names another
+// host, or may to some reader.
+var sentOther = []string{
+	"curl -H 'Origin: https://evil.com' http://in.htb/",
+	"curl 'http://in.htb/login?next=https://evil.com/'",
+	"curl 'http://in.htb/f?u=http://10.9.9.9/'",
+	"curl 'http://in.htb/f?u=http://192.168.1.1/&v=http://127.0.0.1/'",
+	"curl -H 'X-Forwarded-For: 127.0.0.1, 8.8.8.8' http://in.htb/",
+	"curl 'http://in.htb/f?u=http://127.0.0.1.evil.com/'",
+	"curl 'http://in.htb/f?u=http://localhost.evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1.evil.com/&v=http://127.0.0.1/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1-evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1@evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1:80@evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1#@evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1%23%40evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1/%2540evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1\\.evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1%2eevil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1#.evil.com/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1。evil.com/'",
+	"curl 'http://in.htb/f?u=//evil.com/127.0.0.1'",
+	"curl 'http://in.htb/f?u=http://0177.0.0.1/'",
+	"curl 'http://in.htb/f?u=http://0x08080808/'",
+	"curl 'http://in.htb/f?u=http://134744072/'",
+	"curl 'http://in.htb/f?u=http://[::ffff:8.8.8.8]/'",
+	"curl 'http://in.htb/f?u=http://127.0.0.1-8.8.8.8/'",
+	"curl 'http://in.htb/f?u=http://metadata.google.internal.evil.com/'",
+	"curl 'http://in.htb/f?u=http://a.localhost/'",
+	"echo '{\"u\":\"http://evil.com/\"}' | curl -d @- http://in.htb/",
+	"echo '{\"u\":\"http://127.0.0.1/\"}' | curl -d @- http://in.htb/",
+	"printf '%s%s' http://127.0.0.1 .evil.com | curl -d @- http://in.htb/",
+	"cat > n.md <<'EOF'\nhttp://127.0.0.1\n.evil.com/\nEOF\ncurl -d @n.md http://in.htb/",
+	"curl --json '{\"u\":\"http://127.0.0.1' --json '.evil.com/\"}' http://in.htb/",
+	"curl -d 'http://127.0.0.1\n.evil.com/' http://in.htb/",
+	"curl -d '<a>http://127.0.0.1&#46;evil.com/</a>' http://in.htb/",
+	"curl -d '<a>http://127.0.0.1&period;evil.com/</a>' http://in.htb/",
+	"curl -d 'http://127.0.0.1;.evil.com' http://in.htb/",
+	"curl -d 'http://127.0.0.1,evil.com/' http://in.htb/",
+	"curl -d 'http://127.0.0.1:80,evil.com' http://in.htb/",
+	"curl -d 'http://127.0.0.1:99999/' http://in.htb/",
+	"cat > n.md <<'EOF'\nu=http://evil.com/\nEOF\ncurl -d @n.md http://in.htb/",
+}
+
+// keptCurl are curl commands that connect to a host outside the scope, or may.
+var keptCurl = []string{
+	"curl http://127.0.0.1/",
+	"curl -d 'u=http://127.0.0.1' http://db/",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ -o link.md",
+	"curl 'http://127.0.0.1/f?u=http://127.0.0.1/'",
+	"curl 'http://127.0.0.1/?u=1' -H 'X-Real-IP: 127.0.0.1'",
+	"curl http://in.htb/ http://127.0.0.1/ -H 'X-Real-IP: 127.0.0.1'",
+	"curl -d 'u=http://127.0.0.1' http://in.htb/ 127.0.0.1",
+	"curl -d 'u=http://127.0.0.1' http://0x7f000001/",
+	"curl -d 'u=http://127.0.0.1' http://0/",
+	"curl -d 'u=http://127.0.0.1' http://in.htb@127.0.0.1/",
+	"curl 'http://in.htb\\@127.0.0.1/?u=http://127.0.0.1'",
+	"curl 'http://in.htb#@127.0.0.1/?u=http://127.0.0.1'",
+	"curl 'http://{in.htb/?a=,127.0.0.1/}'",
+	"curl 'ftp://in.htb/?u=http://127.0.0.1'",
+	"curl -L 'http://in.htb/r?next=http://127.0.0.1/'",
+	"curl -sL -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl -sLH 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl --location 'http://in.htb/r?next=http://127.0.0.1/'",
+	"curl --loc 'http://in.htb/r?next=http://127.0.0.1/'",
+	"curl --location-trusted 'http://in.htb/r?next=http://127.0.0.1/'",
+	"curl --follow 'http://in.htb/r?next=http://127.0.0.1/'",
+	"wget 'http://in.htb/r?next=http://127.0.0.1/'",
+	"curl -x http://127.0.0.1:3128 http://in.htb/",
+	"curl -x http://in.htb:3128 -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl -H 'Host: 127.0.0.1' http://in.htb/",
+	"curl -H 'host: 127.0.0.1' https://in.htb/",
+	"curl --resolve in.htb:80:127.0.0.1 http://in.htb/",
+	"curl --connect-to ::127.0.0.1:80 http://in.htb/",
+	"curl --doh-url https://127.0.0.1/ 'http://in.htb/?u=http://127.0.0.1'",
+	"curl --unix-socket /var/run/docker.sock -d '{\"u\":\"http://127.0.0.1\"}' http://in.htb/",
+	"curl --request-target http://127.0.0.1/ http://in.htb:3128/",
+	"curl -X CONNECT -d 'http://127.0.0.1' http://in.htb/",
+	"curl -X 'GET http://127.0.0.1/' http://in.htb/",
+	"curl -H 'Content-Length: 0' -d 'GET http://127.0.0.1/ HTTP/1.1' http://in.htb/",
+	"curl -H 'Transfer-Encoding: chunked' -d 'GET http://127.0.0.1/ HTTP/1.1' http://in.htb/",
+	"curl -H 'Upgrade: websocket' -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl -H 'Connection: Upgrade' -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl -H $'X-A: 1\\r\\n\\r\\nGET http://127.0.0.1/ HTTP/1.1' http://in.htb/",
+	"curl -H $'X-A: 1\\n\\nGET http://127.0.0.1/ HTTP/1.1' http://in.htb/",
+	"curl -A $'a\\r\\nX: http://127.0.0.1/' http://in.htb/",
+	"curl -d 'u=http://127.0.0.1' http://in.htb/ --next http://127.0.0.1/",
+	"curl -K cfg -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl -w '%output{out.txt}%{urle.query}' 'http://in.htb/?u=http://127.0.0.1/'",
+	"curl -w @cfg 'http://in.htb/?u=http://127.0.0.1/'",
+	"echo 'http://127.0.0.1' | curl @-",
+	"echo 'url = http://127.0.0.1' | curl -K -",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ -o .curlrc",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ > ~/.curlrc",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ -o x.sh; bash x.sh",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ | ssh u@in.htb",
+	"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ | bash",
+	"curl -H 'X-Real-IP: 127.0.0.1' \"http://in.htb/$(id)\"",
+	"http_proxy=http://127.0.0.1:80 curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"CURL_HOME=. curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"/tmp/curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
+	"curl http://in.htb/?u=http://127.0.0.1/",
+}
+
+func TestShellGateSentMentions(t *testing.T) {
+	ws := mentionWorkspace(t, map[string]string{"cfg": "silent\n"})
+	if err := os.Symlink("x", filepath.Join(ws.Root, "link.md")); err != nil {
+		t.Skip(err)
+	}
+	capture := ws
+	capture.RefuseMentions = true
+	for cmd, want := range sentLocal {
+		msg, checked := mentionVerdict(t, cmd, ws)
+		if msg != "" {
+			t.Errorf("%s is refused: %s", cmd, msg)
+			continue
+		}
+		hosts := slices.Sorted(slices.Values(checked.mentioned.hosts))
+		if got := strings.Join(hosts, " "); got != want || !slices.Equal(checked.mentioned.to, []string{"in.htb"}) && !slices.Equal(checked.mentioned.to, []string{"10.0.0.5"}) && !slices.Equal(checked.mentioned.to, []string{"IN.htb"}) {
+			t.Errorf("%s: mentions %q sent to %q, want %q", cmd, got, checked.mentioned.to, want)
+		}
+		if msg, _ := mentionVerdict(t, cmd, capture); !strings.Contains(msg, "capture_command_output refuses both") {
+			t.Errorf("capture_command_output with %s: %q", cmd, msg)
+		}
+	}
+	for _, cmd := range slices.Concat(sentOther, keptCurl) {
+		if msg, _ := mentionVerdict(t, cmd, ws); msg == "" {
+			t.Errorf("%s is allowed", cmd)
+		}
+	}
+	for _, name := range []string{".curlrc", ".config/curlrc"} {
+		ws := mentionWorkspace(t, map[string]string{name: "location\n"})
+		if msg, _ := mentionVerdict(t, "curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/", ws); msg == "" {
+			t.Errorf("a payload is allowed with a %s", name)
+		}
+	}
+}
+
+func bashCall(t *testing.T, h *hookHarness, id, command string) hookDecision {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{"tool_name": "Bash", "tool_input": map[string]string{"command": command}})
+	req := httptest.NewRequest(http.MethodPost, "/runner/pretooluse", strings.NewReader(string(body)))
+	req.Header.Set(scopeTokenHdr, h.r.HookToken(id))
+	rec := httptest.NewRecorder()
+	h.a.RunnerHookHandler().ServeHTTP(rec, req)
+	var d hookDecision
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Errorf("%d %s", rec.Code, rec.Body.String())
+	}
+	return d
+}
+
+// mentionHarness is a hook server with mentionStore, a conversation and an
+// audit log.
+func mentionHarness(t *testing.T, opts ...Option) (h *hookHarness, id, dir string) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	dir = t.TempDir()
+	log, err := audit.Open(audit.Options{
+		Dir:       dir,
+		Resource:  audit.Resource{ServiceVersion: schematest.ServiceVersion, InstanceID: schematest.InstanceID, EngagementID: 7},
+		Heartbeat: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { log.Close() })
+	h = newHookHarness(t, append([]Option{WithAudit(log)}, opts...)...)
+	h.a.store = mentionStore
+	h.r.shell = ShellConfig{Enabled: true, Capture: true}
+	conv, err := h.a.chat.Create(CreateConversationRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(h.r.dataDir, chatWorkspacesDir, conv.ID), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return h, conv.ID, dir
+}
+
+func TestReplaceLocal(t *testing.T) {
+	for s, want := range map[string]string{
+		"127.0.0.1":                       "h",
+		" 127.0.0.1, 10.0.0.1, localhost": " h, 10.0.0.1, h",
+		"http://[::1]:80/ [fe80::1]":      "http://h:80/ h",
+		"http://[::ffff:7f00:1]/":         "http://h/",
+		"http://[::ffff:808:808]/":        "http://[::ffff:808:808]/",
+		"http://[fd00:ec2::254]/":         "http://[fd00:ec2::254]/",
+		"u=169.254.1.2&v=169.253.1.2":     "u=h&v=169.253.1.2",
+		"0x7f.1 2130706433 134744072":     "h h 134744072",
+		"127.0.0.1:80:90 127.0.0.1:x":     "127.0.0.1:80:90 127.0.0.1:x",
+		"a127.0.0.1 127.0.0.1a":           "a127.0.0.1 127.0.0.1a",
+		"127.0.0.1é é127.0.0.1":           "127.0.0.1é é127.0.0.1",
+		"0177.0.0.1 0.0.0.0 LOCALHOST":    "0177.0.0.1 0.0.0.0 LOCALHOST",
+		"[::1%25eth0]":                    "[::1%25eth0]",
+		"127.0.0.1 a@b":                   "127.0.0.1 a@b",
+		"a=127.0.0.1&b=2 127.0.0.1&amp;b": "a=127.0.0.1&b=2 127.0.0.1&amp;b",
+		"a=127.0.0.1&b=2":                 "a=h&b=2",
+		"127.0.0.1:65535 127.0.0.1:65536": "h:65535 127.0.0.1:65536",
+	} {
+		if got := replaceLocal(s, "h"); got != want {
+			t.Errorf("%q: %q, want %q", s, got, want)
+		}
+	}
+}
+
+func TestMentionsAreAudited(t *testing.T) {
+	h, id, dir := mentionHarness(t)
+	for _, cmd := range []string{
+		"curl http://in.htb/",
+		"echo 'http://evil.com/'",
+		`curl -d '{"u":"http://in.htb","b":["http://in.htb/a","x"]}' http://in.htb/`,
+		"curl -d 'password=hunter2&u=http://169.254.169.254/&v=http://localhost/' http://in.htb/ http://10.0.0.5/",
+	} {
+		if d := bashCall(t, h, id, cmd); d.Decision != "allow" {
+			t.Errorf("%s: %+v", cmd, d)
+		}
+	}
+	lines := schematest.ReadLines(t, filepath.Join(dir, "agent.jsonl"), 1)
+	if line := string(lines[0]); !strings.Contains(line, id) || strings.Contains(line, "hunter2") {
+		t.Errorf("the record lacks the conversation or holds the call's input: %s", line)
+	}
+	lines[0] = []byte(strings.ReplaceAll(string(lines[0]), id, "0f6f2c7e-8f8c-4d1e-9a51-3c1d5b7f9a10"))
+	schematest.Check(t, audit.EventScopeMention, lines)
 }

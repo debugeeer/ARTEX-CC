@@ -19,7 +19,7 @@ Every record carries these fields:
 | `body` | string | Short summary; for an alert, the reason. Never request or response content |
 | `log.record.uid` | string | ULID, unique per record, for deduplication when a shipper delivers twice |
 | `artex.seq` | integer | Sequence number, see [Gap detection](#gap-detection) |
-| `artex.schema_version` | string | `MAJOR.MINOR`, currently `1.3` |
+| `artex.schema_version` | string | `MAJOR.MINOR`, currently `1.4` |
 | `artex.stream` | string | `target`, `agent` or `anthropic` |
 | `service.name` | string | `artex-cc` |
 | `service.version` | string | The ARTEX release that wrote the record |
@@ -41,6 +41,7 @@ Attribution fields come in pairs, `artex.attribution.<field>_source` (where the 
 | `artex.model_request` | `anthropic` | `gen_ai.provider.name`, `http.request.method`, `server.address`, `artex.exchange_id` | `gen_ai.operation.name` (`chat`), `gen_ai.request.model`, `gen_ai.response.model`, `gen_ai.response.id`, `gen_ai.response.finish_reasons`, `gen_ai.usage.*`, `artex.time_to_first_token_ns`, `artex.prompt.hmac`, `artex.anthropic.request_id`, `artex.anthropic.refusal_category`, `http.response.status_code`, `server.port`, `artex.registered_domain`, `url.full`, `url.scheme`, `url.template`, `http.request.body.size`, `http.response.body.size`, `user_agent.original`, `artex.duration_ns`, `error.type` |
 | `artex.alert` | any | `security_rule.name`, `security_rule.description`, `security_rule.category`, `artex.alert.severity` | `artex.alert.count`, `artex.alert.first_seen`, `artex.alert.last_seen`, `artex.identity`, `artex.attribution.identity_trust`, `artex.registered_domain`, `artex.subject_event_id`, `artex.exchange_id`, `artex.alert.correlation`, `artex.alert.related_event_ids`, `artex.alert.distinct_hosts`, `artex.alert.sample_hosts`, and the detector's own fields, see below |
 | `artex.claude_login` | `agent` | `artex.claude_login.outcome`, `.label` | `artex.claude_login.method`, `.mode`, `.account_id`, `.kind`, `artex.duration_ns`, `error.message` |
+| `artex.scope_mention` | `agent` | `artex.scope_mention.hosts`, `.conversation_id`, `.decision`, `gen_ai.tool.name` | `artex.scope_mention.sent_to` |
 | `artex.heartbeat` | any | `artex.heartbeat.interval_s`, `.uptime_s`, `.events_total`, `.dropped_total`, `.write_errors_total` | |
 | `artex.audit_config` | any | `artex.audit_config.hash`, `.retention_s`, `.max_bytes` | |
 | `artex.audit_pruned` | any | `artex.audit_pruned.files`, `.bytes` | `artex.audit_pruned.oldest_kept`; for a recorded traffic store, `artex.audit_pruned.store` (`traffic` or `anthropic`), `.before`, and `.records` or `.body_files`, `artex.traffic.deleted`, `artex.traffic.kept`, `artex.traffic.deleted_tcp_streams`, `artex.traffic.kept_tcp_streams` |
@@ -52,6 +53,8 @@ Without `artex.audit_pruned.store`, an `artex.audit_pruned` record is about rota
 `artex.tunnel.reason` is `mitm_failed` for a host the proxy passes through after interception of it failed, and `raw_bytes`, new in `1.3`, for a tunnel it relays as raw bytes because it does not start with TLS or a whole HTTP request header.
 
 "Often present" lists the fields the schema does not require, even where every current emitter sets them: `artex.http`, `artex.tunnel` and `artex.tool_call` records always carry `artex.attribution.identity_trust` today, as do `artex.tcp` records.
+
+`artex.scope_mention`, new in `1.4`, is written when a chat command may run that sends text naming hosts outside the scope to a host in it, such as `curl -H 'X-Forwarded-For: 127.0.0.1'`. `artex.scope_mention.hosts` are the hosts named, and `.sent_to` the targets the command connects to. `.decision` is `allowed` when no approval was needed, or `approved` when you approved the call. The command itself is left out, since it may hold a secret. See [Hosts a command only mentions](/docs/web-ui/#hosts-a-command-only-mentions).
 
 `artex.hook` (agent stream) is reserved by v1 and not emitted yet. The schema already types its fields, such as `artex.hook.decision`; its required fields are added with the event.
 
@@ -110,7 +113,7 @@ On `artex.http`, `artex.tunnel` and `artex.tcp` records, `artex.in_scope` says w
 
 `artex.schema_version` is `MAJOR.MINOR`. `audit/schema/v1.json` always describes the latest 1.x minor version and accepts every earlier 1.x record, so validate against it whatever the minor version.
 
-A **minor** version (`1.2` to `1.3`) only adds:
+A **minor** version (`1.3` to `1.4`) only adds:
 
 - new optional fields on existing events,
 - new events,

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SREsAreHumanToo/ARTEX-CC/audit"
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
 )
 
@@ -1473,6 +1474,7 @@ func (a *API) decideToolCall(ctx context.Context, runner *Runner, call toolCall)
 	if depth := inputDepth(call.ToolInput); depth > maxInputDepth {
 		return deny(tooDeep), nil
 	}
+	var sent mentioned
 	if msg := withheld(runner.shell, call.ToolName); msg != "" {
 		return deny(msg), nil
 	}
@@ -1499,7 +1501,7 @@ func (a *API) decideToolCall(ctx context.Context, runner *Runner, call toolCall)
 		if msg != "" {
 			return deny(a.adviseServed(ctx, msg)), nil
 		}
-		risk, held = &checked.risk, checked.held
+		risk, held, sent = &checked.risk, checked.held, checked.mentioned
 	}
 	interceptMu.Lock()
 	rules, err := a.loadRules()
@@ -1517,10 +1519,43 @@ func (a *API) decideToolCall(ctx context.Context, runner *Runner, call toolCall)
 			return deny(fmt.Sprintf("Not run: this call needs the operator's approval, and its input takes %d KiB, more than the %d KiB an operator can be asked to read. Split the work into smaller calls, or put long content in a file that the call names.", (n+1023)>>10, maxHeldInput>>10)), nil
 		}
 		defer runner.busy(call.Conversation)()
-		return a.awaitApproval(ctx, runner, call, rule, risk, held)
+		d, err := a.awaitApproval(ctx, runner, call, rule, risk, held)
+		if err == nil && d.Decision == "allow" {
+			a.auditMention(call, sent, "approved")
+		}
+		return d, err
 	}
+	a.auditMention(call, sent, "allowed")
 	return hookDecision{Decision: "allow"}, nil
 }
+
+// auditMention records that call sent text that names hosts outside the scope
+// to a host in it. A server without an audit log writes it to its own.
+func (a *API) auditMention(call toolCall, m mentioned, decision string) {
+	if len(m.hosts) == 0 {
+		return
+	}
+	err := errNoAudit
+	if a.audit != nil {
+		err = a.audit.Emit(audit.StreamAgent, audit.Event{
+			Severity: audit.SeverityInfo,
+			Name:     audit.EventScopeMention,
+			Body:     "a command sent text that names hosts outside the scope",
+			Attrs: map[string]any{
+				"artex.scope_mention.hosts":           m.hosts,
+				"artex.scope_mention.sent_to":         m.to,
+				"artex.scope_mention.conversation_id": call.Conversation,
+				"artex.scope_mention.decision":        decision,
+				"gen_ai.tool.name":                    call.ToolName,
+			},
+		})
+	}
+	if err != nil {
+		slog.Warn("a command sent text that names hosts outside the scope, and the audit log has no record of it", "hosts", m.hosts, "sent_to", m.to, "conversation", call.Conversation, "decision", decision, "err", err)
+	}
+}
+
+var errNoAudit = errors.New("no audit log")
 
 // withheld is why a conversation with shell may never use tool, or empty.
 func withheld(shell ShellConfig, tool string) string {
@@ -1560,8 +1595,9 @@ func (a *API) shellWorkspace(runner *Runner, call toolCall) (Workspace, bool, er
 
 // checkedCommand is what the gate found for a command it let through.
 type checkedCommand struct {
-	risk RiskReport
-	held heldFiles
+	risk      RiskReport
+	held      heldFiles
+	mentioned mentioned
 }
 
 const scopeAdvice = "ask the operator to approve them on the web UI Scope page, or add them with add_task_scope and wait for approval."
@@ -1654,12 +1690,15 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	if len(sc.targets()) > maxScopeTargets {
 		return fmt.Sprintf("Blocked by the ARTEX scope gate: this command and the scripts it runs name more than %d distinct targets, the most it checks for one command. Split the work into smaller commands.", maxScopeTargets), checkedCommand{}, nil
 	}
-	// refused looks the targets of sc up, without a slot while it waits.
+	// refused looks the targets of sc up, without the slot while it waits.
 	refused := func(sc shellCommand) ([]refusal, error) {
 		leave()
 		start := time.Now()
-		defer func() { lookup += time.Since(start) }()
-		return sc.outOfScope(store, taskID)
+		out, err := sc.outOfScope(store, taskID)
+		if lookup += time.Since(start); err != nil {
+			return nil, err
+		}
+		return out, enter()
 	}
 	out, err := refused(sc)
 	if err != nil {
@@ -1668,31 +1707,15 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	if msg := listRefusal(out); msg != "" {
 		return msg, checkedCommand{}, nil
 	}
-	if err := enter(); err != nil {
-		return failed(err)
-	}
+	var sent mentioned
 	if len(out) > 0 {
 		left, text := out, []refusal(nil)
 		if m, ok := sc.mentions(); ok && len(m.found) > 0 {
-			again := newShellCommand(gctx, m.rewritten(), ws)
-			if again.err != nil {
-				return failed(again.err)
+			var err error
+			if left, sent, err = m.check(gctx, out, refused); err != nil {
+				return failed(err)
 			}
-			unread := again.denial()
-			if unread == "" {
-				if unread, err = again.secondReading(); err != nil {
-					return failed(err)
-				}
-			}
-			if unread == "" && len(again.targets()) <= maxScopeTargets {
-				if left, err = refused(again); err != nil {
-					return failed(err)
-				}
-				if err := enter(); err != nil {
-					return failed(err)
-				}
-				text = slices.DeleteFunc(slices.Clone(out), func(r refusal) bool { return slices.Contains(left, r) })
-			}
+			text = slices.DeleteFunc(slices.Clone(out), func(r refusal) bool { return slices.Contains(left, r) })
 		}
 		if len(left) > 0 && ws.RefuseMentions {
 			left, text = out, nil
@@ -1704,7 +1727,7 @@ func checkCommand(ctx context.Context, store tools.Store, taskID int64, cmd stri
 	if err := gctx.Err(); err != nil {
 		return failed(err)
 	}
-	checked := checkedCommand{sc.risk(), sc.held()}
+	checked := checkedCommand{risk: sc.risk(), held: sc.held(), mentioned: sent}
 	if err := gctx.Err(); err != nil {
 		return failed(err)
 	}

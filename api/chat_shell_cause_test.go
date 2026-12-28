@@ -132,7 +132,7 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 		remote, local bool
 	}{
 		{"nmap evil.com", []string{"evil.com ("}, true, false},
-		{"curl 'http://in.htb/f?u=http://169.254.169.254/'", []string{"169.254.169.254 ("}, true, false},
+		{"curl -L 'http://in.htb/f?u=http://169.254.169.254/'", []string{"169.254.169.254 ("}, true, false},
 		{"nmap 127.1-x.evil.com", []string{"127.1-x.evil.com ("}, true, false},
 		{"curl http://127.0.0.1:8000/", []string{"127.0.0.1 ("}, false, true},
 		{"curl http://localhost:8000/", []string{"localhost ("}, false, true},
@@ -141,7 +141,7 @@ func TestShellGateOutOfScopeMessage(t *testing.T) {
 		{"curl http://0.0.0.0:8000/", []string{"127.0.0.1 ("}, false, true},
 		{"nmap 127.0.0.0/8", []string{"127.0.0.0/8 ("}, false, true},
 		{"nmap 127.0.0.1-5", []string{"127.0.0.1-127.0.0.5 ("}, false, true},
-		{"curl -H 'X-Forwarded-For: 127.0.0.1' http://in.htb/", []string{"127.0.0.1 ("}, false, true},
+		{"curl -L -H 'X-Forwarded-For: 127.0.0.1' http://in.htb/", []string{"127.0.0.1 ("}, false, true},
 		{"ssh -J u@in.htb u@in.htb 'curl http://127.0.0.1:8000/'", []string{"127.0.0.1 ("}, false, true},
 		{"ssh -N -L 8000:127.0.0.1:8000 u@in.htb", []string{"127.0.0.1 ("}, false, true},
 		{"curl --socks5-hostname 127.0.0.1:1080 http://in.htb/", []string{"127.0.0.1 ("}, false, true},
