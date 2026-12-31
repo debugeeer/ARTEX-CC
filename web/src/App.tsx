@@ -11,6 +11,7 @@ import { pageLoaders, usePagePending } from './lib/pages'
 import { cn } from './lib/utils'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useDocumentTitle } from './hooks/useDocumentTitle'
+import { APPROVAL_TOASTER } from './hooks/useApprovalToast'
 import { useSSERefresh } from './hooks/useSSERefresh'
 import { AUTH_REQUIRED_EVENT, checkAuthStatus } from './lib/auth'
 import { Dashboard } from './pages/Dashboard'
@@ -87,6 +88,9 @@ function MainLayout() {
 
   useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
+    setMobileMenuOpen(false)
+    setShowHelp(false)
+    setShowPalette(false)
   }, [pathname])
 
   useEffect(() => {
@@ -165,6 +169,7 @@ function MainLayout() {
       </div>
       <ShortcutsHelp open={showHelp} onClose={() => setShowHelp(false)} />
       <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} />
+      <Toaster id={APPROVAL_TOASTER} className="approval-toaster" customAriaLabel="Waiting approval" hotkey={[]} />
       <Toaster />
     </div>
   )

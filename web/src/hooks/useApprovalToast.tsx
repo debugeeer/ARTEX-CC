@@ -1,4 +1,4 @@
-import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { TriangleAlert } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -6,11 +6,12 @@ import { toast } from 'sonner'
 import { Button } from '../components/ui/button'
 import { approvalCount } from './useNavBadges'
 
+export const APPROVAL_TOASTER = 'approvals'
+
 const BUTTON = 'h-11 flex-1 active:opacity-70 motion-reduce:active:not-aria-[haspopup]:translate-y-0'
 
 // Gives the focus back to the page when the toast goes while a keyboard user is in it.
-function useFocusReturn() {
-  const ref = useRef<HTMLDivElement>(null)
+function useFocusReturn(ref: RefObject<HTMLDivElement | null>) {
   useLayoutEffect(() => {
     const li = ref.current?.closest('li')
     let before = document.activeElement
@@ -22,16 +23,39 @@ function useFocusReturn() {
       document.removeEventListener('focusin', track)
       if (li?.querySelector(':focus-visible') && before instanceof HTMLElement) before.focus({ preventScroll: true })
     }
-  }, [])
-  return ref
+  }, [ref])
+}
+
+// Tells index.css how far the other toasts have to move down.
+function useToastHeight(ref: RefObject<HTMLDivElement | null>) {
+  useLayoutEffect(() => {
+    const root = document.documentElement.style
+    const observer = new ResizeObserver(() => root.setProperty('--approval-toast-height', `${ref.current?.offsetHeight ?? 0}px`))
+    if (ref.current) observer.observe(ref.current)
+    return () => {
+      observer.disconnect()
+      // The next toast can be up before this one is gone.
+      if (!document.querySelector('.approval-toast:not([data-removed=true])')) root.removeProperty('--approval-toast-height')
+    }
+  }, [ref])
 }
 
 function ApprovalToast({ onView, onDismiss }: { onView: () => void; onDismiss: () => void }) {
   const navigate = useNavigate()
-  const ref = useFocusReturn()
+  const ref = useRef<HTMLDivElement>(null)
+  useFocusReturn(ref)
+  useToastHeight(ref)
   return (
-    // Sonner would send the focus back into this toast each time Tab leaves it.
-    <div ref={ref} onFocus={e => e.stopPropagation()}>
+    <div
+      ref={ref}
+      className="rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg"
+      // Sonner would send the focus back into this toast each time Tab leaves it.
+      onFocus={e => e.stopPropagation()}
+      // An open dialog closes on a press outside it.
+      onPointerDown={e => e.stopPropagation()}
+      // Keeps the focus where the user is working.
+      onMouseDown={e => e.preventDefault()}
+    >
       <div className="flex gap-3">
         <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" />
         <div className="text-sm">
@@ -87,9 +111,10 @@ export function useApprovalToast(): () => void {
         />
       ),
       {
+        toasterId: APPROVAL_TOASTER,
         duration: Infinity,
         dismissible: false,
-        className: 'approval-toast w-full rounded-lg border bg-popover p-4 text-popover-foreground shadow-lg',
+        className: 'approval-toast w-full rounded-lg',
       },
     )
     return () => {

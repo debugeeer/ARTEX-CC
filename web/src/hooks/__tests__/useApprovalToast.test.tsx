@@ -1,8 +1,11 @@
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter, useLocation } from 'react-router-dom'
+import { toast } from 'sonner'
+import { Dialog, DialogContent, DialogTitle } from '../../components/ui/dialog'
 import { Toaster } from '../../components/ui/sonner'
 import type { SSEEvent } from '../useSSE'
 
@@ -16,6 +19,7 @@ vi.mock('../useSSE', () => ({
 const getApprovalCount = vi.hoisted(() => vi.fn<() => Promise<number>>())
 vi.mock('../../lib/api/intercept', () => ({ getApprovalCount }))
 
+const { APPROVAL_TOASTER } = await import('../useApprovalToast')
 const { useSSERefresh } = await import('../useSSERefresh')
 
 const title = 'A tool call is waiting for your approval'
@@ -23,10 +27,19 @@ const title = 'A tool call is waiting for your approval'
 function Layout() {
   useSSERefresh()
   const { pathname, search } = useLocation()
+  const [dialog, setDialog] = useState(false)
   return (
     <>
       <p data-testid="at">{pathname + search}</p>
       {['/', '/findings', '/chat', '/intercept'].map(to => <Link key={to} to={to}>{to}</Link>)}
+      <button onClick={() => setDialog(true)}>Open</button>
+      <Dialog open={dialog} onOpenChange={setDialog}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>Add</DialogTitle>
+          <input aria-label="Name" />
+        </DialogContent>
+      </Dialog>
+      <Toaster id={APPROVAL_TOASTER} />
       <Toaster />
     </>
   )
@@ -48,6 +61,12 @@ const settle = () => act(() => new Promise<void>(resolve => setTimeout(resolve, 
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+  vi.stubGlobal('ResizeObserver', class {
+    changed: () => void
+    constructor(changed: () => void) { this.changed = changed }
+    observe() { this.changed() }
+    disconnect() {}
+  })
   getApprovalCount.mockResolvedValue(1)
 })
 
@@ -59,7 +78,8 @@ afterEach(() => {
 it('shows on a page opened while a call waits, until none does', async () => {
   open('/findings')
   expect(await screen.findByText(title)).toBeInTheDocument()
-  expect(screen.getAllByRole('button').map(b => b.textContent)).toEqual(['View', 'Dismiss'])
+  const own = screen.getByText(title).closest('li')!
+  expect(within(own).getAllByRole('button').map(b => b.textContent)).toEqual(['View', 'Dismiss'])
   expect(document.body).toHaveFocus()
   getApprovalCount.mockResolvedValue(0)
   send('approval_closed')
@@ -69,7 +89,7 @@ it('shows on a page opened while a call waits, until none does', async () => {
 it('lets the keyboard through, and gives the focus back when it goes', async () => {
   open('/findings')
   await screen.findByText(title)
-  const last = screen.getByRole('link', { name: '/intercept' })
+  const last = screen.getByRole('button', { name: 'Open' })
   act(() => last.focus())
   await userEvent.tab()
   await userEvent.tab()
@@ -86,6 +106,48 @@ it('lets the keyboard through, and gives the focus back when it goes', async () 
   await userEvent.keyboard('{Enter}')
   await gone()
   expect(last).toHaveFocus()
+})
+
+it('can be dismissed over an open dialog, which keeps what was typed', async () => {
+  getApprovalCount.mockResolvedValue(0)
+  open('/findings')
+  await userEvent.click(screen.getByRole('button', { name: 'Open' }))
+  await userEvent.type(screen.getByLabelText('Name'), 'files')
+  getApprovalCount.mockResolvedValue(1)
+  send('approval_requested')
+  // index.css, which is not loaded here, lets the toast take the click.
+  await userEvent.setup({ pointerEventsCheck: 0 }).click(await screen.findByRole('button', { name: 'Dismiss', hidden: true }))
+  await gone()
+  expect(screen.getByLabelText('Name')).toHaveValue('files')
+  expect(screen.getByLabelText('Name')).toHaveFocus()
+})
+
+it('is not covered by another toast that stays', async () => {
+  open('/findings')
+  await screen.findByText(title)
+  act(() => void toast.error('Change #7 is unowned', { duration: Infinity }))
+  const other = (await screen.findByText('Change #7 is unowned')).closest('ol')
+  const own = screen.getByText(title).closest('ol')
+  expect(other).not.toBe(own)
+  expect(own?.children).toHaveLength(1)
+  expect(document.documentElement.style.getPropertyValue('--approval-toast-height')).not.toBe('')
+  await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  await gone()
+  expect(document.documentElement.style.getPropertyValue('--approval-toast-height')).toBe('')
+  expect(screen.getByText('Change #7 is unowned')).toBeInTheDocument()
+})
+
+it('keeps other toasts below when a new call follows right after a decision', async () => {
+  open('/findings')
+  await screen.findByText(title)
+  getApprovalCount.mockResolvedValue(0)
+  send('approval_closed')
+  await waitFor(() => expect(document.querySelector('.approval-toast[data-removed=true]')).not.toBeNull())
+  getApprovalCount.mockResolvedValue(1)
+  send('approval_requested')
+  await settle()
+  expect(document.querySelectorAll('.approval-toast')).toHaveLength(1)
+  expect(document.documentElement.style.getPropertyValue('--approval-toast-height')).not.toBe('')
 })
 
 it('leads to the approvals, and comes back if the call still waits', async () => {
