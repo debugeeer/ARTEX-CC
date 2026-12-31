@@ -17,7 +17,7 @@ interface HeaderProps {
 
 export function Header({ onToggleSidebar, onOpenPalette }: HeaderProps) {
   const { theme_mode, setThemeMode } = usePreferences()
-  const { scope } = useNavBadges()
+  const { scope, intercept } = useNavBadges()
   const unread = useUnreadFindings()
   const ThemeIcon = themeIcon[theme_mode]
   const themeLabel = `Theme: ${theme_mode}. Switch to ${nextTheme[theme_mode]}`
@@ -34,7 +34,7 @@ export function Header({ onToggleSidebar, onOpenPalette }: HeaderProps) {
           className="relative max-md:size-10"
         >
           <Menu className="size-4" />
-          {(scope || unread > 0) && (
+          {(scope || intercept || unread > 0) && (
             <span className="absolute top-2 right-2 size-2 rounded-full bg-destructive md:hidden" />
           )}
         </Button>

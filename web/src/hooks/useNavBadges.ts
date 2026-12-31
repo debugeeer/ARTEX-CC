@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { getEngagement } from '../lib/api'
+import { getApprovalCount } from '../lib/api/intercept'
 import { getScope } from '../lib/api/scope'
 
 export interface NavBadge {
@@ -28,6 +29,12 @@ export function useNavBadges(): Record<string, NavBadge | undefined> {
     refetchInterval: 30_000,
   })
 
+  const { data: approvalCount = 0, isError: approvalError } = useQuery({
+    queryKey: ['approvals', 'count'],
+    queryFn: getApprovalCount,
+    refetchInterval: 30_000,
+  })
+
   const badges: Record<string, NavBadge | undefined> = {}
   if (engagement && engagement.findings_total > 0) {
     const urgent = hasHighSeverity(engagement.finding_list)
@@ -40,6 +47,9 @@ export function useNavBadges(): Record<string, NavBadge | undefined> {
   const pendingScope = scopeError ? 0 : (scopeEntries?.filter((e) => e.pending && !e.with_company).length ?? 0)
   if (pendingScope > 0) {
     badges.scope = { count: pendingScope, urgent: true, description: `${pendingScope} awaiting approval` }
+  }
+  if (approvalCount > 0 && !approvalError) {
+    badges.intercept = { count: approvalCount, urgent: true, description: `${approvalCount} awaiting approval` }
   }
   return badges
 }

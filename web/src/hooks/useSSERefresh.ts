@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 import { useSSE, type SSEEvent } from './useSSE'
 import { toast } from 'sonner'
 import { incrementUnread } from './useUnreadFindings'
@@ -52,6 +52,7 @@ export const invalidations: Record<string, readonly string[]> = {
   claims_released: graphKeys,
   change_unowned_over_threshold: ['engagement'],
   approval_requested: ['approvals'],
+  approval_closed: ['approvals'],
 }
 
 const releaseReasons: Record<string, string> = {
@@ -73,6 +74,7 @@ function claimsReleasedToast(a: ClaimsReleasedAlert) {
   }
 }
 
+const approvalToastID = 'approvals'
 const unownedToastID = (changeID: number) => `unowned-change-${changeID}`
 
 function changeUnownedToast(a: ChangeUnownedAlert) {
@@ -86,12 +88,16 @@ function changeUnownedToast(a: ChangeUnownedAlert) {
 export function useSSERefresh() {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
   const unownedToasts = useRef(new Set<number>())
 
   useEffect(
     () =>
       queryClient.getQueryCache().subscribe((e) => {
-        if (e.type !== 'updated' || e.action.type !== 'success' || e.query.queryKey[0] !== 'engagement') return
+        if (e.type !== 'updated' || e.action.type !== 'success') return
+        const [key, part] = e.query.queryKey
+        if (key === 'approvals' && part === 'count' && e.query.state.data === 0) toast.dismiss(approvalToastID)
+        if (key !== 'engagement') return
         const over = new Set((e.query.state.data as EngagementData | undefined)?.unowned_target_changes?.over_threshold ?? [])
         for (const id of unownedToasts.current) {
           if (over.has(id)) continue
@@ -122,6 +128,15 @@ export function useSSERefresh() {
         case 'node_added':
           toast.info(label ? `Graph updated: ${label}` : 'Graph updated')
           break
+        case 'approval_requested':
+          if (pathname === '/chat' || pathname === '/intercept') break
+          toast.warning('A tool call is waiting for your approval', {
+            id: approvalToastID,
+            description: 'It is denied if nobody decides in time.',
+            duration: Infinity,
+            action: { label: 'View', onClick: () => navigate('/intercept?tab=approvals') },
+          })
+          break
         case 'claims_released': {
           const t = claimsReleasedToast(event.data as ClaimsReleasedAlert)
           toast.warning(t.title, {
@@ -144,7 +159,7 @@ export function useSSERefresh() {
         }
       }
     },
-    [queryClient, navigate],
+    [queryClient, navigate, pathname],
   )
 
   useSSE('/api/events', handleEvent)

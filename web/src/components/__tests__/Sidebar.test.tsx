@@ -8,11 +8,13 @@ import type { EngagementData } from '../../lib/types'
 
 const getScope = vi.hoisted(() => vi.fn<() => Promise<ScopeEntry[]>>())
 const getEngagement = vi.hoisted(() => vi.fn<() => Promise<EngagementData | undefined>>())
+const getApprovalCount = vi.hoisted(() => vi.fn<() => Promise<number>>())
 const onMobileClose = vi.fn()
 const usePreferences = vi.hoisted(() => vi.fn(() => ({ sidebar_collapsed: false, setSidebarCollapsed: vi.fn() })))
 
 vi.mock('../../lib/api', () => ({ getEngagement }))
 vi.mock('../../lib/api/scope', () => ({ getScope }))
+vi.mock('../../lib/api/intercept', () => ({ getApprovalCount }))
 vi.mock('../../stores/preferences', () => ({ usePreferences }))
 
 const { Sidebar } = await import('../Sidebar')
@@ -55,6 +57,7 @@ beforeEach(() => {
   onMobileClose.mockClear()
   getScope.mockResolvedValue([])
   getEngagement.mockResolvedValue(undefined)
+  getApprovalCount.mockResolvedValue(0)
   collapse(false)
 })
 
@@ -81,6 +84,7 @@ describe('Sidebar link names', () => {
   it('names links after their label, with what the badge counts', async () => {
     collapse(true)
     getScope.mockResolvedValue([entry(1, 'task', true)])
+    getApprovalCount.mockResolvedValue(2)
     getEngagement.mockResolvedValue({
       findings_total: 2,
       finding_list: [{ severity: 'high' }, { severity: 'low' }],
@@ -89,6 +93,7 @@ describe('Sidebar link names', () => {
 
     expect(await screen.findByRole('link', { name: 'Scope, 1 awaiting approval' })).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'Findings, 2 recorded, some critical or high' })).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Intercept, 2 awaiting approval' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Dashboard' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Source (AGPL-3.0)' })).toBeInTheDocument()
   })
