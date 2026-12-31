@@ -349,7 +349,7 @@ artex-cc claude-account status [ID] --data ./pentest
 artex-cc claude-account remove ID --data ./pentest
 ```
 
-In Docker, run it in the [`claude-login` service](#the-claude-login-service), with a terminal attached: `docker compose exec -it claude-login artex-cc claude-account add "Work Max" --callback-relay --data /app/data` (`podman compose exec` under Podman). `--callback-relay` prints the full sign-in address once `claude` is listening and forwards the callback to it, as described below; open the address in a browser on the Docker host. Pasting the code into `claude` in a container fails after the exchange, so use the relay there.
+In Docker, run it in the [`claude-login` service](#the-claude-login-service), with a terminal attached: `docker compose exec -it claude-login artex-cc claude-account add "Work Max" --callback-relay --data /app/data` (`podman compose exec` under Podman). `--callback-relay` prints the full sign-in address once `claude` is listening and forwards the callback to it, as described below; open the address in a browser on the Docker host, or on a computer that [forwards the callback ports](#sign-in-from-another-computer) to it. Without that service you can only paste the code, see there too.
 
 `add` makes the account directory, then runs `claude auth login` (with `--console`, `--sso` and `--email` passed on) with `CLAUDE_CONFIG_DIR` set to it, attached to your terminal. It runs the binary `--claude-bin` or `ARTEX_CLAUDE_BIN` names, as `serve` does, without the credential variables listed below and without the proxy variables, so the login never goes through the recording proxy. When the login fails, is interrupted, or `claude auth status` reports no login afterwards, the directory is removed. The id comes from the label (`Work Max` becomes `work-max`, with a number added when taken). `status` runs `claude auth status --json` for one account or all and records what it reports: the method, email, organization and subscription. It does not check a key or token with Anthropic, so a revoked credential still reads as logged in until a conversation fails. `remove` runs `claude auth logout` for a login account, which also clears a macOS Keychain entry, then deletes the directory. It refuses an account that LLM settings name as the default, or that a conversation stored as running uses; `list --json` prints the metadata.
 
@@ -361,11 +361,33 @@ One sign-in runs at a time, for at most 5 minutes. Cancel, the time limit and a 
 
 The callback goes to `localhost`, so the browser must run on the machine where `claude` listens:
 
-- **Native `serve`**: `claude` runs in the server's process, so use a browser on the machine that runs ARTEX. From another machine, forward the port the tab shows first (`ssh -L 43117:127.0.0.1:43117 artex-host`), then reload the page that failed to load.
-- **Docker**: the sign-in runs in the `claude-login` service, below, and the callback ports are published on the Docker host's `127.0.0.1`, so use a browser on the Docker host, or forward the port the tab shows (one of 54545-54554) with `ssh -L` as above. Without the service the tab says how to turn it on.
+- **Native `serve`**: `claude` runs in the server's process, so use a browser on the machine that runs ARTEX.
+- **Docker**: the sign-in runs in the `claude-login` service, below, and the callback ports are published on the Docker host's `127.0.0.1`, so use a browser on the Docker host. Without the service the tab says how to turn it on.
 - **Windows**: not available; use the CLI.
 
 `claude` checks the callback's `state` against the one it generated, so a stray or forged request to the port makes it fail the sign-in but cannot complete it with another code.
+
+#### Sign in from another computer
+
+When the web UI is not opened on `localhost` or another loopback address, the tab shows the commands below that apply, before you start. If you reach the web UI through an SSH tunnel to it, the browser is on `localhost` and the tab does not show them, but they work the same. An API key account needs none of them.
+
+**Forward the callback ports (Docker, with the `claude-login` service).** Run this on the computer with the browser, and keep the SSH session open until the sign-in is done:
+
+```sh
+ssh -L 54545:127.0.0.1:54545 -L 54546:127.0.0.1:54546 -L 54547:127.0.0.1:54547 -L 54548:127.0.0.1:54548 -L 54549:127.0.0.1:54549 -L 54550:127.0.0.1:54550 -L 54551:127.0.0.1:54551 -L 54552:127.0.0.1:54552 -L 54553:127.0.0.1:54553 -L 54554:127.0.0.1:54554 USER@DOCKER_HOST
+```
+
+Replace `USER@DOCKER_HOST` with your SSH login on the machine that runs Docker. That may not be the host in the web UI's address, for example behind a reverse proxy. Then press **Sign in**. The command covers all ten ports because `claude` can pick another one for each sign-in.
+
+**Forward the port (native `serve`).** `claude` picks a free port when the sign-in starts, so forward the one the tab shows then (`ssh -L 43117:127.0.0.1:43117 USER@ARTEX_HOST`) and reload the page that failed to load, within the 5 minutes.
+
+**Paste a code in a terminal.** This needs neither forwarding nor the `claude-login` service. Run `claude-account add` without `--callback-relay` on the machine that runs ARTEX, as the user `serve` runs as. In Docker, run it in the directory of `docker-compose.yml`:
+
+```sh
+docker compose exec -it artex artex-cc claude-account add "Work Max" --data /app/data
+```
+
+Open the address `claude` prints in any browser, approve, and paste the code back into the terminal. In the Docker image, this failed with Claude Code 2.1.333 and 2.1.337, with `Couldn't log in:` and no reason after it ([#618](https://github.com/SREsAreHumanToo/ARTEX-CC/issues/618)), and it is not confirmed to work with later versions. If that happens, forward the ports instead.
 
 ### The claude-login service
 
