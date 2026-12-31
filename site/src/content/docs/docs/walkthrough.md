@@ -487,15 +487,15 @@ Claude calls record_coverage({
 ```
 
 ```
-recorded; the evidence names no recorded fact, finding, intent, exchange or capture, so nothing recorded backs this entry. Record it again with one, such as "fact 12", to back it
+recorded; the evidence names no recorded fact, finding, intent, exchange or evidence file, so nothing recorded backs this entry. Record it again with one, such as "fact 12", to back it
 ```
 
 `no_issue_found` needs `evidence`, and `ruled_out` and `not_applicable` need a
 `reason`. Evidence can describe the test, as here, but naming a record is
-stronger: `fact 12`, `finding 3`, `intent 7`, a traffic id or the `evidence_id`
-of a `capture_command_output` run. `record_coverage` refuses evidence that is
-nothing but ids when one of them is not recorded. A description that names such
-an id is stored, and the result says that it was not found.
+stronger: `fact 12`, `finding 3`, `intent 7`, a traffic id or the evidence id
+that `capture_command_output` or `save_evidence` returned. `record_coverage`
+refuses evidence that is nothing but ids when none of them is recorded.
+Otherwise it stores the entry, and the result names the ids it did not find.
 
 Content discovery is held to a higher bar, since a 404 on a few guessed paths
 says little about what else a host serves. `record_coverage` refuses

@@ -2307,7 +2307,7 @@
       "type": "object"
      },
      "evidence": {
-      "description": "required for no_issue_found: what shows the test, named as \"fact 12\", \"finding 3\", \"intent 7\", by its traffic id or by the evidence_id capture_command_output returned. Ids alone are refused when one is not recorded in this engagement; a description is stored, with a note when nothing recorded backs it",
+      "description": "required for no_issue_found: what shows the test, named as \"fact 12\", \"finding 3\", \"intent 7\", by its traffic id or by the evidence id capture_command_output or save_evidence returned. Ids alone are refused when none of them is recorded in this engagement; anything else is stored, with a note naming ids that were not found and saying when nothing recorded backs it",
       "type": "string"
      },
      "intent_id": {

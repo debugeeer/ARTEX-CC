@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/SREsAreHumanToo/ARTEX-CC/evidence"
 	"github.com/SREsAreHumanToo/ARTEX-CC/tools"
 	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
@@ -277,8 +278,19 @@ func TestRecordCoverageChecksNamedEvidence(t *testing.T) {
 	tools.RegisterAll(noProxy, s, taskID, expID)
 	tools.RegisterAll(withProxy, s, taskID, expID)
 	tools.RegisterTrafficTools(withProxy, tr, s, taskID, expID, nil)
+	files := evidence.NewStore(t.TempDir())
+	tools.RegisterEvidenceTools(withProxy, files, s, taskID, expID, tools.ExecConfig{}, nil)
+	save := func(task int64) string {
+		t.Helper()
+		ev, err := files.Save(ctx, task, findingID, "poc_output", "poc.txt", strings.NewReader("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ev.ID
+	}
+	savedFile, otherFile := save(taskID), save(otherTask)
 
-	const unbacked, unchecked = "names no recorded fact, finding, intent, exchange or capture", "was not checked"
+	const unbacked, unchecked = "names no recorded fact, finding, intent, exchange or evidence file", "was not checked"
 	for i, c := range []struct {
 		reg      *tools.Registry
 		evidence string
@@ -296,18 +308,18 @@ func TestRecordCoverageChecksNamedEvidence(t *testing.T) {
 		{withProxy, "3 payloads, all 403; artifact 7 unchanged", "", unbacked},
 		{withProxy, "fact 999999999", "fact 999999999", ""},
 		{withProxy, "fact 99999999999999999999", "fact 99999999999999999999", ""},
-		{withProxy, fmt.Sprintf("fact %d, fact 999999999", fact), "fact 999999999", ""},
+		{withProxy, fmt.Sprintf("fact %d, fact 999999999", fact), "", "names fact 999999999, not found"},
 		{withProxy, fmt.Sprintf("fact %d", intent), "fact", ""},
 		{withProxy, fmt.Sprintf("fact %d", otherFact), "fact", ""},
 		{withProxy, fmt.Sprintf("finding %d", otherFinding), "finding", ""},
 		{withProxy, "999999999", "999999999", ""},
 		{withProxy, fmt.Sprint(goal), fmt.Sprint(goal), ""},
 		{withProxy, "traffic 1766000000-0002", "1766000000-0002", ""},
-		{withProxy, "1766000000-0002, 1766000000-0001", "1766000000-0002", ""},
+		{withProxy, "1766000000-0002, 1766000000-0001", "", "names traffic 1766000000-0002, not found"},
 		{withProxy, "tcp-1766000000000-0001", "tcp-1766000000000-0001", ""},
 		{withProxy, "traffic 1766000000-2", "1766000000-2", ""},
-		{withProxy, fmt.Sprintf("fact %d, traffic 1766000000-0002", fact), "1766000000-0002", ""},
-		{withProxy, fmt.Sprintf("facts %d, 999999999", fact), "fact 999999999", ""},
+		{withProxy, fmt.Sprintf("fact %d, traffic 1766000000-0002", fact), "", "names traffic 1766000000-0002, not found"},
+		{withProxy, fmt.Sprintf("facts %d, 999999999", fact), "", "names fact 999999999, not found"},
 		{withProxy, fmt.Sprintf("fact: %d", fact), "", ""},
 		{withProxy, "in fact 999999999 requests got a 403", "", "names fact 999999999, not found"},
 		{withProxy, "in fact 999999999 requests got a 403", "", unbacked},
@@ -318,8 +330,16 @@ func TestRecordCoverageChecksNamedEvidence(t *testing.T) {
 		{withProxy, "sqlmap output in " + captured + " shows no injection", "", ""},
 		{withProxy, absent, absent, ""},
 		{withProxy, "evidence " + otherCaptured, otherCaptured, ""},
-		{withProxy, "sqlmap output in " + otherCaptured, "", "names capture " + otherCaptured + ", not found"},
+		{withProxy, "sqlmap output in " + otherCaptured, "", "names evidence " + otherCaptured + ", not found"},
+		{withProxy, fmt.Sprintf("fact %d (999999403)", fact), "", "names fact 999999403, not found"},
+		{withProxy, "fact 999999998, traffic 1766000000-0002", "fact 999999998, traffic 1766000000-0002", ""},
+		{withProxy, "999999403, 999999404", "999999403, 999999404", ""},
+		{withProxy, savedFile, "", ""},
+		{withProxy, fmt.Sprintf("finding %d, %s", findingID, savedFile), "", ""},
+		{withProxy, otherFile, otherFile, ""},
+		{withProxy, "screenshot in " + otherFile, "", "names evidence " + otherFile + ", not found"},
 		{noProxy, "traffic 1766000000-0001", "", unchecked},
+		{noProxy, "fact 999999999, traffic 1766000000-0001", "", "names fact 999999999, not found"},
 		{noProxy, fmt.Sprintf("fact %d", fact), "", ""},
 	} {
 		surface := fmt.Sprintf("/s%d", i)
