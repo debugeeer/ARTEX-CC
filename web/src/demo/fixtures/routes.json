@@ -12,7 +12,8 @@
   "changes_cursor": "c1796436512530037..0",
   "coverage": {
    "entries": 9,
-   "gaps": 2
+   "gaps": 2,
+   "unexamined": 0
   },
   "description": "",
   "done_intents_total": 5,
@@ -2306,7 +2307,7 @@
       "type": "object"
      },
      "evidence": {
-      "description": "required for no_issue_found: a fact id, intent id or traffic id that shows the test",
+      "description": "required for no_issue_found: what shows the test, named as \"fact 12\", \"finding 3\", \"intent 7\" or by its traffic id. What it names must be recorded in this engagement; other text is stored with a note that nothing recorded backs it",
       "type": "string"
      },
      "intent_id": {

@@ -57,6 +57,7 @@ type Registry struct {
 	tools         []Tool
 	served        int64
 	explorationID int64
+	trafficExists func(id string) (bool, error)
 }
 
 // NewRegistry creates an empty tool registry.

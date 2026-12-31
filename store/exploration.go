@@ -743,31 +743,40 @@ func (s *Store) GraphOverview(ctx context.Context, explorationID int64) (*tools.
 	}
 
 	var taskID int64
-	if err := s.QueryRowContext(ctx,
-		`SELECT id FROM tasks WHERE exploration_id = $1 LIMIT 1`, explorationID).Scan(&taskID); err == nil {
+	err = s.QueryRowContext(ctx,
+		`SELECT id FROM tasks WHERE exploration_id = $1 LIMIT 1`, explorationID).Scan(&taskID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
+	if err == nil {
 		credRows, err := s.QueryContext(ctx,
 			`SELECT id, domain, username, password, source, note FROM task_credentials WHERE task_id = $1 ORDER BY id`, taskID)
-		if err == nil {
-			defer credRows.Close()
-			for credRows.Next() {
-				var id int64
-				var domain, username, password, source, note string
-				if err := credRows.Scan(&id, &domain, &username, &password, &source, &note); err == nil {
-					ov.Credentials = append(ov.Credentials, map[string]any{
-						"id": id, "domain": domain, "username": username,
-						"source": source, "note": note,
-					})
-				}
+		if err != nil {
+			return nil, fmt.Errorf("read credentials: %w", err)
+		}
+		defer credRows.Close()
+		for credRows.Next() {
+			var id int64
+			var domain, username, password, source, note string
+			if err := credRows.Scan(&id, &domain, &username, &password, &source, &note); err != nil {
+				return nil, fmt.Errorf("read credentials: %w", err)
 			}
+			ov.Credentials = append(ov.Credentials, map[string]any{
+				"id": id, "domain": domain, "username": username,
+				"source": source, "note": note,
+			})
+		}
+		if err := credRows.Err(); err != nil {
+			return nil, fmt.Errorf("read credentials: %w", err)
 		}
 
-		var covEntries, covGaps int
-		_ = s.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM coverage_ledger WHERE task_id = $1`, taskID).Scan(&covEntries)
-		_ = s.QueryRowContext(ctx,
-			`SELECT COUNT(*) FROM coverage_ledger WHERE task_id = $1 AND outcome = 'needs_follow_up'`, taskID).Scan(&covGaps)
-		ov.Coverage["entries"] = covEntries
-		ov.Coverage["gaps"] = covGaps
+		stats, err := s.CoverageStats(taskID)
+		if err != nil {
+			return nil, fmt.Errorf("read coverage: %w", err)
+		}
+		ov.Coverage["entries"] = len(stats.Entries)
+		ov.Coverage["gaps"] = len(stats.Gaps)
+		ov.Coverage["unexamined"] = len(stats.Unexamined)
 	}
 
 	unrestored, err := s.ListTargetChanges(ctx, explorationID, true)

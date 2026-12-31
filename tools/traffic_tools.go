@@ -23,6 +23,7 @@ type AuditEmitter interface {
 }
 
 func RegisterTrafficTools(reg *Registry, t *traffic.Traffic, store Store, taskID, explorationID int64, auditor AuditEmitter) {
+	reg.trafficExists = t.Exists
 	reg.Register(makeTrafficSearch(t))
 	reg.Register(makeTrafficGet(t))
 	reg.Register(makeTrafficBlob(t))

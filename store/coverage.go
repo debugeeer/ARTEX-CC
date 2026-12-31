@@ -102,6 +102,12 @@ func (s *Store) RecordCoverage(ctx context.Context, taskID int64, entry tools.Co
 			return fmt.Errorf("%s too long (max %d)", f.name, f.max)
 		}
 	}
+	switch {
+	case e.Outcome == OutcomeNoIssueFound && e.Evidence == "":
+		return fmt.Errorf("no_issue_found needs evidence that shows the test; record needs_follow_up when there is none")
+	case (e.Outcome == OutcomeRuledOut || e.Outcome == OutcomeNotApplicable) && e.Reason == "":
+		return fmt.Errorf("%s needs a reason", e.Outcome)
+	}
 
 	tx, err := s.BeginTx(ctx, nil)
 	if err != nil {
