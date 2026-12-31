@@ -206,13 +206,16 @@ From the checkout, with your settings in `.env`:
 
 ```sh
 docker compose stop artex
-docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > artex-db.dump
-docker compose run --rm -T --no-deps --entrypoint tar artex -czf - -C /app/data . > artex-data.tar.gz
+(
+  umask 077
+  docker compose exec -T postgres sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > artex-db.dump
+  docker compose run --rm -T --no-deps --entrypoint tar artex -czf - -C /app/data . > artex-data.tar.gz
+)
 git pull
 docker compose up --build
 ```
 
-Both files hold credentials and captured traffic, so keep them private. If `ARTEX_PG` points at a database outside the stack, back that one up instead.
+Both files hold credentials and captured traffic, so keep them private; the subshell sets `umask 077` so new files are created readable only by you. If either file already exists, remove it first or run `chmod 600` on it. If `ARTEX_PG` points at a database outside the stack, back that one up instead.
 
 Without `--build`, compose keeps running the image it built before, and an older binary can ignore settings the new compose file relies on, such as `ARTEX_EXEC_EGRESS`. The `artex` container prints `[artex] WARNING: stale image` at start when its image was built for another release than the checkout. See [Troubleshooting](/docs/troubleshooting/#artex-warning-stale-image-at-start).
 
@@ -224,13 +227,16 @@ The image includes a Claude Code version that works with the release.
 With `serve` stopped, and `./pentest` as the data directory:
 
 ```sh
-pg_dump -Fc -f artex-db.dump "postgres://localhost/ccartex"
-cp -a ./pentest ./pentest-backup
+(
+  umask 077
+  pg_dump -Fc -f artex-db.dump "postgres://localhost/ccartex"
+  cp -a ./pentest ./pentest-backup
+)
 brew upgrade --cask artex-cc
 claude update
 ```
 
-Both backups hold credentials and captured traffic, so keep them private. For a binary, a `.deb` or a source build, install the new version the way you installed the old one. Web UI chat agents run commands only with Claude Code 2.1.295 or later; restart `serve` after you update it.
+Both backups hold credentials and captured traffic, so keep them private; the subshell sets `umask 077` so a new `artex-db.dump` is created readable only by you (`cp -a` keeps `./pentest`'s permissions). If `artex-db.dump` already exists, remove it first or run `chmod 600` on it. For a binary, a `.deb` or a source build, install the new version the way you installed the old one. Web UI chat agents run commands only with Claude Code 2.1.295 or later; restart `serve` after you update it.
 
 </TabItem>
 </Tabs>

@@ -618,6 +618,12 @@ match says where to look; it does not confirm a vulnerability.
 - Keep it on the recording proxy, or its traffic cannot back a finding: pass
   -proxy with the recording proxy URL your HTTPS_PROXY variable holds, and
   check with traffic_hosts afterwards that the host's exchanges went up.
+  Do not pass an empty -proxy (for example when HTTPS_PROXY is unset):
+  nuclei drops it silently and connects directly without reading
+  HTTPS_PROXY from the environment. With an HTTP recording proxy URL, only
+  HTTP templates use -proxy; tcp, ssl, dns and javascript templates connect
+  directly and are not recorded. Avoid -v when the proxy URL carries a
+  login, because nuclei prints the full proxy URL with its credentials.
 - Pass -duc (no update check) and -ni (no interactsh: out-of-band polling
   sends the target's name to a third-party server). Never load templates
   from a URL or add -code, -env-vars or -lfa. If no templates are installed
@@ -657,7 +663,10 @@ never invented.
 - record_fact is for what you learn, negative results included. Set
   confidence (observed or inferred) and source honestly: tool_output for
   scanner output, third_party_intel for CVE databases and advisories, which
-  prove nothing about this target on their own.
+  prove nothing about this target on their own. For a negative fact (such
+  as "parameter not injectable"), state the method, the account or role and
+  what was tried, because other agents read the summary as what is already
+  ruled out, and it rules out only what you tested.
 - report_finding is for a confirmed issue only: in scope, reproduced, with
   its impact shown. A scanner match, a version banner or a hypothesis is a
   fact, not a finding. Quote the request and the response lines that show
