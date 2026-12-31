@@ -1823,7 +1823,7 @@ func (r refusal) String() string { return fmt.Sprintf("%s (%s)", shownName(r.tar
 
 // plainCurl is the form in which mentions tells what curl sends from where it
 // connects.
-const plainCurl = "Send a payload or a header with a plain curl command: the text in quotes, no -L, proxy, variable, loop or pipe into curl, and -o for the output, as in curl -s -H 'Origin: https://a.example' http://target/ -o out.html. The operator is asked first where the text names another machine than the target."
+const plainCurl = "Send a payload or a header with a plain curl command: the text in quotes, no -L, proxy, variable, loop or pipe into curl, -g when the URL holds {} or [], and -o for the output, as in curl -s -H 'Origin: https://a.example' http://target/ -o out.html. The operator is asked first where the text names another machine than the target."
 
 // refusalMessage is why a command that names targets outside the scope may not
 // run: left, those it may connect to, and text, those it only mentions or that

@@ -151,6 +151,16 @@ var keptTargets = []string{
 	"ssh u@evil.com 'curl http://127.0.0.1/'",
 	"ssh u@127.0.0.1 'curl http://127.0.0.1/'",
 	"ssh u@db 'curl http://127.0.0.1/'",
+	"ssh u@db 'nc 127.0.0.1 5432'",
+	"sshpass -p ?url ssh u@in.htb 'curl http://127.0.0.1/'",
+	"echo 'curl http://evil.com' | (true; ssh u@in.htb bash)",
+	"echo 'http://evil.com' | (true && (cat))",
+	"a=(echo 'http://evil.com')",
+	"echo x; a+=(\necho 'http://evil.com'\n)",
+	"cd; echo 'http://evil.com' > n.md",
+	"cd ~ && echo 'http://evil.com' > n.md",
+	"cd -; echo 'http://evil.com' > n.md",
+	"cd nowhere; echo 'http://evil.com' > n.md",
 	"ssh u@ip6-localhost 'curl http://127.0.0.1/'",
 	"ssh u@in.htb ?v 'curl http://127.0.0.1/'",
 	"ssh u@localhost id",
@@ -233,6 +243,51 @@ func TestShellGateSSHLoopbackNeedsNoConfig(t *testing.T) {
 	}
 }
 
+func TestMentionsWriteWhereTheGateLooks(t *testing.T) {
+	const cmd = "echo 'http://evil.com' > n.md"
+	for dir, allowed := range map[string]bool{"": true, "app": true, "app/.cfg": false, ".cfg/app": false} {
+		ws := mentionWorkspace(t, map[string]string{"app/x": "", "app/.cfg/x": "", ".cfg/app/x": ""})
+		ws.Cwd = filepath.Join(ws.Root, dir)
+		if msg, _ := mentionVerdict(t, cmd, ws); (msg == "") != allowed {
+			t.Errorf("in %q: allowed %v, want %v: %s", dir, msg == "", allowed, msg)
+		}
+	}
+
+	// Five cd may end in 32 directories.
+	files := map[string]string{}
+	for set := range 32 {
+		dir := ""
+		for n, name := range []string{"a", "b", "c", "d", "e"} {
+			if set>>n&1 == 1 {
+				dir += name + "/"
+			}
+		}
+		files[dir+"x"] = ""
+	}
+	ws := mentionWorkspace(t, files)
+	if msg, _ := mentionVerdict(t, "cd a; cd b; cd c; cd d; "+cmd, ws); msg != "" {
+		t.Errorf("refused in the directories the gate looks in: %s", msg)
+	}
+	if msg, _ := mentionVerdict(t, "cd a; cd b; cd c; cd d; cd e; "+cmd, ws); msg == "" {
+		t.Error("allowed in more directories than the gate looks in")
+	}
+	deep := strings.Repeat("a/", 30000) + "n.md"
+	for _, cmd := range []string{
+		"echo 'http://evil.com' > " + deep,
+		"cd a; cd b; cd c; cd d; echo 'http://evil.com' > " + deep,
+		"curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ -o " + deep,
+		"cd a; cd b; cd c; cd d; " + strings.Repeat("echo 'http://evil.com' > "+strings.Repeat("a/", 100)+"n.md; ", 200),
+	} {
+		start := time.Now()
+		if msg, _ := mentionVerdict(t, cmd, ws); msg == "" {
+			t.Errorf("%.80s: allowed", cmd)
+		}
+		if took := time.Since(start); took > gateTimeout/2 {
+			t.Errorf("%.80s: took %v", cmd, took)
+		}
+	}
+}
+
 // lookupStore is mentionStore with a slow scope lookup, during which no slot
 // may be held.
 type lookupStore struct {
@@ -272,6 +327,10 @@ func TestMentionsAreOneCheck(t *testing.T) {
 	if msg, _, err := checkCommand(t.Context(), store, 1, cmd, ws); err != nil || !strings.Contains(msg, "could not read the engagement scope within 1.5s") {
 		t.Errorf("two lookups of 800ms within 1.5s: %q %v", msg, err)
 	}
+	store = &lookupStore{mockStore: mentionStore, wait: 1200 * time.Millisecond}
+	if msg, _, err := checkCommand(t.Context(), store, 1, cmd, ws); err != nil || msg == "" || store.calls != 1 {
+		t.Errorf("no time for a second reading: %d lookups, %q %v", store.calls, msg, err)
+	}
 }
 
 // sentLocal are commands that send a host in scope an address or a name every
@@ -297,6 +356,8 @@ var sentLocal = map[string]string{
 	"curl -G http://in.htb/f --data-urlencode 'u=http://metadata.google.internal/computeMetadata/v1/'":           "metadata.google.internal",
 	"curl http://in.htb/api -H 'Content-Type: application/json' -d '{\"u\":\"http://127.0.0.1:9000/x\"}' | jq .": "127.0.0.1",
 	"curl -X POST http://10.0.0.5/ --json '{\"u\":\"http://127.0.0.1\"}' 2>/dev/null":                            "127.0.0.1",
+	"curl 'http://in.htb/f?u=http://[::1]/&v=http://127.0.0.1/' -d '<a>http://localhost</a>'":                    "127.0.0.1 localhost",
+	"(cd app && curl 'http://in.htb/f?u=http://127.0.0.1/' -o a/b.txt)":                                          "127.0.0.1",
 	"curl -e http://localhost/ -b 'u=http://127.0.0.1/' http://in.htb/":                                          "127.0.0.1 localhost",
 	"echo 'http://evil.com/' >/dev/null; curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/":                          "127.0.0.1",
 }
@@ -343,6 +404,11 @@ var sentOther = []string{
 	"curl -d 'http://127.0.0.1:80,evil.com' http://in.htb/",
 	"curl -d 'http://127.0.0.1:99999/' http://in.htb/",
 	"cat > n.md <<'EOF'\nu=http://evil.com/\nEOF\ncurl -d @n.md http://in.htb/",
+	"curl -d '{\"u\":\"http://in.htb,evil.com/\"}' http://in.htb/",
+	"curl -d '<a><b>http://127.0.0.1</b>.evil.com/</a>' http://in.htb/",
+	"curl -d '<a>http://127.0.0.1<!-- -->.evil.com/</a>' http://in.htb/",
+	"curl -g 'http://in.htb/?u=http://{a,127.0.0.1}.evil.com/'",
+	"curl -sgd x=1 'http://in.htb/?u=http://{127.0.0.1,a}.evil.com/'",
 }
 
 // keptCurl are curl commands that connect to a host outside the scope, or may.
@@ -403,10 +469,19 @@ var keptCurl = []string{
 	"CURL_HOME=. curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
 	"/tmp/curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/",
 	"curl http://in.htb/?u=http://127.0.0.1/",
+	"echo 'u=http://evil.com/' | (true; curl -d @- http://in.htb/)",
+	"echo 'u=http://127.0.0.1/' | (cd app; curl -d @- http://in.htb/)",
+	"curl -d @- 'http://in.htb/?u=http://127.0.0.1/' <<'E'\nx=1\nE",
+	"curl -d $'\\x01u=http://127.0.0.1/' http://in.htb/",
+	"curl -w ?url -d 'u=http://127.0.0.1/' http://in.htb/",
+	"curl 'http://in.htb/?u=http://{127.0.0.1,a}/'",
+	"curl 'http://in.htb/?u=http://127.0.0.[1-3]/&v=http://127.0.0.1/'",
+	"curl -w -g 'http://in.htb/?u=http://{127.0.0.1,a}/'",
+	"cd; curl -H 'X-Real-IP: 127.0.0.1' http://in.htb/ -o out",
 }
 
 func TestShellGateSentMentions(t *testing.T) {
-	ws := mentionWorkspace(t, map[string]string{"cfg": "silent\n"})
+	ws := mentionWorkspace(t, map[string]string{"cfg": "silent\n", "app/x": ""})
 	if err := os.Symlink("x", filepath.Join(ws.Root, "link.md")); err != nil {
 		t.Skip(err)
 	}
@@ -516,7 +591,6 @@ func TestShellGateRequestPayloads(t *testing.T) {
 			"curl -F 'a=@https://evil.com/' https://in.htb/",
 			"curl -F 'a=<https://evil.com/' https://in.htb/",
 			"curl -F 'a=b;headers=@https://evil.com/' https://in.htb/",
-			"curl 'https://in.htb/r?next=https://evil.com/{a,b}'",
 			"curl -d $'next=https://evil.com/' https://in.htb/",
 			"curl -d next=https://evil\\.com/ -e https://evil.com https://in.htb/",
 			"curl -H 'Origin: https://evil.com' https://in.htb/ > out",
@@ -577,6 +651,7 @@ func TestShellGateRequestPayloads(t *testing.T) {
 			"curl -H 'X-A: b\nHost: evil.com:80' http://in.htb/",
 			"curl -A 'b\nHost: evil.com:80' http://in.htb/",
 			"curl 'https://{in.htb,evil.com}/r?a=b'",
+			"curl 'https://in.htb/r?next=https://evil.com/{a,b}'",
 			"curl 'https://in.htb@evil.com/r?a=b'",
 			"curl 'https://evil.com#@in.htb/r?a=b'",
 			"curl 'https://in.htb/https://evil.com/?a=b'",

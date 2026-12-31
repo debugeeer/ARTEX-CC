@@ -1,7 +1,9 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -89,7 +91,8 @@ var (
 	localWord = regexp.MustCompile(`\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_][A-Za-z0-9_.-]*`)
 	// localBefore and localAfter match what may stand around such a word.
 	localBefore   = regexp.MustCompile(`(?:^|[\s=,;&|"'()\[{<>]|(?:^|[^\w./])//)$`)
-	localAfter    = regexp.MustCompile(`^(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5]?[0-9]{1,4}))?(?:$|[ \t/&"'\]}<>]|[,;|)](?:$|[ \t"'\]}&]))`)
+	localAfter    = regexp.MustCompile(`^(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5]?[0-9]{1,4}))?(?:$|[ \t/&]|["'\]}>](?:$|[\s,;:)\]}>&<|/?#])|(?:</[\w:.-]+>\s*)+$|[,;|)](?:$|[ \t"'\]}&]))`)
+	bracketed     = regexp.MustCompile(`\[[0-9A-Fa-f:.]+\]`)
 	agentVersion  = regexp.MustCompile(`((?:^|[\s(;])(?:Chrome|HeadlessChrome|Chromium|CriOS|Edge?|EdgA|OPR|Vivaldi|YaBrowser|SamsungBrowser|Electron)/)[0-9]+(?:\.[0-9]+){3}($|[\s);,])`)
 	otherHostMark = regexp.MustCompile(`(?i)[@\\]|%(?:25)*(?:40|5c)|&(?:#|[a-z][a-z0-9]*;)`)
 )
@@ -138,6 +141,8 @@ type mentionScan struct {
 	// passed is set when text may reach curl by a pipe or a file, and joined
 	// when curl puts two values together without a mark between them.
 	passed, joined bool
+	// links counts the paths plainPath looked at.
+	links int
 }
 
 type mentionWord struct {
@@ -157,7 +162,7 @@ func (c *shellCommand) mentions() (*mentionScan, bool) {
 		return nil, false
 	}
 	m := &mentionScan{c: c, line: c.cmd}
-	if slices.ContainsFunc(segs, func(seg segment) bool { return !m.segment(seg) }) || m.configured() {
+	if slices.ContainsFunc(segs, func(seg segment) bool { return !m.segment(seg) }) || pipedGroup(c.cmd, segs) || m.configured() {
 		return nil, false
 	}
 	// A destination the gate does not take for a host, such as a name without
@@ -168,8 +173,7 @@ func (c *shellCommand) mentions() (*mentionScan, bool) {
 	}) {
 		return nil, false
 	}
-	// A file written after a cd to such a directory may be a config file.
-	if m.writes && slices.ContainsFunc(m.dirs, func(d string) bool { return !m.plainPath(d) }) {
+	if m.writes && !m.knownDirs() {
 		return nil, false
 	}
 	slices.SortFunc(m.found, func(a, b mention) int { return a.start - b.start })
@@ -178,6 +182,31 @@ func (c *shellCommand) mentions() (*mentionScan, bool) {
 		f.sent = f.sent || len(m.urls) > 0 && m.passed && f.value != ""
 	}
 	return m, true
+}
+
+// pipedGroup reports whether line, parsed as segs, holds a pipe and a subshell:
+// a segment's feed does not tell which of a subshell's commands read the pipe.
+func pipedGroup(line string, segs []segment) bool {
+	rest := []byte(line)
+	piped := false
+	for _, s := range segs {
+		piped = piped || s.feed != -1
+		for _, w := range s.spans {
+			clear(rest[w[0]:w[1]])
+		}
+		for _, b := range s.bodies {
+			clear(rest[b.start:b.end])
+		}
+	}
+	return piped && bytes.IndexByte(rest, '(') >= 0
+}
+
+// knownDirs reports whether the gate knows every directory the command may
+// write in, and none is one that holds config files.
+func (m *mentionScan) knownDirs() bool {
+	start, err := filepath.Rel(m.c.ws.Root, m.c.ws.Cwd)
+	return err == nil && (start == "." || !strings.Contains("/"+start, "/.")) && !m.c.full && !m.c.lost &&
+		!slices.ContainsFunc(m.dirs, func(d string) bool { return !m.plainPath(d) })
 }
 
 // doubt reports whether curl may send its values put together otherwise than
@@ -299,6 +328,10 @@ func (m *mentionScan) segment(seg segment) bool {
 		m.passed = m.passed || writes
 		return notes && m.textProgram(prog.text, args, options, seg.bodies)
 	}
+	if slices.ContainsFunc(args, func(a mentionWord) bool { return a.glob }) {
+		// It may expand to an option, or to more words.
+		return false
+	}
 	if prog.text == "sshpass" && len(args) > 2 && args[0].text == "-p" && args[2].text == "ssh" {
 		prog, args = args[2], args[3:]
 	}
@@ -313,7 +346,7 @@ func (m *mentionScan) segment(seg segment) bool {
 // file, and whether it writes to notes only. It fails on an expansion, on
 // input but a heredoc, and on output anywhere but to a plain relative path.
 func (m *mentionScan) words(seg segment) (words []mentionWord, writes, notes, ok bool) {
-	if seg.subst || seg.list || seg.limited != "" || len(seg.substs) > 0 || len(seg.raw) != len(seg.spans) {
+	if seg.subst || seg.limited != "" || len(seg.substs) > 0 || len(seg.raw) != len(seg.spans) {
 		return nil, false, false, false
 	}
 	notes = true
@@ -358,13 +391,17 @@ func (m *mentionScan) output(to string) bool {
 }
 
 // plainPath reports whether path is a relative one that leads through no link
-// and no name with a leading dot, so it is no config file.
+// and no name with a leading dot, so it is no config file. It fails past
+// maxLookups for the command.
 func (m *mentionScan) plainPath(path string) bool {
 	if !mentionOutput.MatchString(path) {
 		return false
 	}
 	for p := filepath.Clean(path); p != "."; p = filepath.Dir(p) {
 		for _, f := range append(m.c.elsewhere(p), m.c.ws.path(p)) {
+			if m.links++; m.links > maxLookups || m.c.ctx.Err() != nil {
+				return false
+			}
 			if st, err := statAs(m.c.ws, f, os.Lstat); err == nil && st.Mode()&os.ModeSymlink != 0 {
 				return false
 			}
@@ -374,6 +411,9 @@ func (m *mentionScan) plainPath(path string) bool {
 }
 
 func (m *mentionScan) textProgram(name string, args []mentionWord, options *regexp.Regexp, bodies []heredocBody) bool {
+	if name == "cd" && len(args) == 0 {
+		m.dirs = append(m.dirs, "~")
+	}
 	for _, a := range args {
 		if !options.MatchString(a.text) || a.glob && options != anyArgument {
 			return false
@@ -403,11 +443,9 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 		m.found = append(m.found, f)
 	}
 	json, urls := false, len(m.urls)
+	expands, globoff := false, false
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if a.glob {
-			return false
-		}
 		flag, prefix, value := a.text, "", ""
 		switch {
 		case strings.HasPrefix(flag, "--"):
@@ -419,12 +457,14 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 			if at == len(flag) {
 				return false
 			}
+			globoff = globoff || strings.Contains(flag[:at], "g")
 			flag, prefix, value = "-"+flag[at:at+1], flag[:at+1], flag[at+1:]
 		default:
 			url := plainURL.FindString(flag)
 			if url == "" || strings.ContainsFunc(flag, unicode.IsControl) {
 				return false
 			}
+			expands = expands || curlExpands(flag)
 			host, port, _ := urlHostPort(flag)
 			if m.c.ws.ownProxy(host, port) {
 				return false
@@ -440,10 +480,11 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 		}
 		kind := curlOptions[flag]
 		if kind == curlNone && value == "" {
+			globoff = globoff || flag == "-g" || flag == "--globoff"
 			continue
 		}
 		if value == "" {
-			if i++; i == len(args) || args[i].glob {
+			if i++; i == len(args) {
 				return false
 			}
 			a, prefix, value = args[i], "", args[i].text
@@ -454,7 +495,7 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 		}
 		switch kind {
 		case curlOther:
-			// -w may also write a file, or take its text from one.
+			// The text of -w may be more than text.
 			if strings.Contains(value, "%output{") || strings.HasPrefix(value, "@") {
 				return false
 			}
@@ -486,7 +527,18 @@ func (m *mentionScan) curlCommand(args []mentionWord) bool {
 			return false
 		}
 	}
-	return len(m.urls) > urls
+	return len(m.urls) > urls && (globoff || !expands)
+}
+
+// curlExpands reports whether curl, without -g, may make several URLs of url,
+// which holds a set or a range. An IPv6 address in brackets is neither.
+func curlExpands(url string) bool {
+	return strings.ContainsAny(bracketed.ReplaceAllStringFunc(url, func(b string) string {
+		if a, err := netip.ParseAddr(b[1 : len(b)-1]); err != nil || !a.Is6() {
+			return b
+		}
+		return ""
+	}), "{}[]")
 }
 
 // replaceLocal is s, text sent to host to, with to in place of the addresses
@@ -552,10 +604,6 @@ func (m *mentionScan) sshCommand(args []mentionWord) bool {
 	}
 	m.hosts = append(m.hosts, to[1])
 	for _, a := range args[i+1:] {
-		if a.glob {
-			// It may expand to an option.
-			return false
-		}
 		raw := m.line[a.start:a.end]
 		// Matches share the character between them, so one pass can miss every
 		// second one.
