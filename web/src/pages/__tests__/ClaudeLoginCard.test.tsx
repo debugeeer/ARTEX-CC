@@ -41,13 +41,13 @@ function openAt(hostname: string) {
   vi.stubGlobal('location', { hostname })
 }
 
-function renderCard() {
+function renderCard(dataDir = '/srv/pentest') {
   const client = new QueryClient()
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   render(
     <QueryClientProvider client={client}>
       <main>
-        <ClaudeLoginCard dataDir="/srv/pentest" />
+        <ClaudeLoginCard dataDir={dataDir} />
       </main>
     </QueryClientProvider>,
   )
@@ -171,6 +171,13 @@ describe('ClaudeLoginCard', () => {
     expect(await screen.findByText(pasteNative)).toBeInTheDocument()
     expect(screen.queryByText(/docker/i)).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: 'issue 618' })).not.toBeInTheDocument()
+  })
+
+  it('quotes the data directory in the terminal command', async () => {
+    openAt('artex.example.com')
+    stubLogin({ mode: 'local', login: {} })
+    renderCard('/srv/my data')
+    expect(await screen.findByText(`artex-cc claude-account add "Work" --data '/srv/my data'`)).toBeInTheDocument()
   })
 
   it.each([

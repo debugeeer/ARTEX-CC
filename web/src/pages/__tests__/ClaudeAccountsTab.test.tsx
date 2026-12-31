@@ -105,6 +105,18 @@ describe('ClaudeAccountsTab', () => {
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
   })
 
+  it.each([
+    [{ data_dir: '/srv/my data' }, 200, "'/srv/my data'"],
+    [{ error: 'unavailable' }, 500, 'DATA_DIR'],
+  ])('gives the terminal command a data directory that cannot be misread (%j)', async (body, status, argument) => {
+    const fetchMock = stubFetch()
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      String(input) === '/api/system' ? Promise.resolve(new Response(JSON.stringify(body), { status })) : fetchMock(input, init),
+    )
+    renderTab()
+    expect(await screen.findByText(`artex-cc claude-account add "Work" --data ${argument}`)).toBeInTheDocument()
+  })
+
   it('posts a new API key once and clears the field', async () => {
     const fetchMock = stubFetch()
     renderTab()

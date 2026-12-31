@@ -12,6 +12,7 @@ import {
   signInURL,
   sshForward,
   startClaudeLogin,
+  terminalSignIn,
 } from '../lib/api/accounts'
 import type { ClaudeAccount, ClaudeAccounts, ClaudeLoginInfo, ClaudeLoginMethod, ClaudeLoginStatus } from '../lib/api/accounts'
 import { SOURCE_URL } from '../lib/source'
@@ -137,7 +138,7 @@ function RemoteNative({ dataDir }: { dataDir: string }) {
           On the machine that runs ARTEX, for example over SSH, run this as the user ARTEX runs as. Open the address it
           prints in any browser, approve, and paste the code back into the terminal.
         </p>
-        <Command label="Copy the terminal command">{`artex-cc claude-account add "Work" --data ${dataDir}`}</Command>
+        <Command label="Copy the terminal command">{terminalSignIn(dataDir)}</Command>
       </div>
       <div className="space-y-2">
         <p className="font-medium">Or sign in below and forward the port</p>

@@ -17,6 +17,7 @@ import {
   refreshClaudeAccount,
   refreshHostClaude,
   removeClaudeAccount,
+  terminalSignIn,
 } from '../lib/api/accounts'
 import type { ClaudeAccount, SignInState } from '../lib/api/accounts'
 import { updateConversation } from '../lib/api/chat'
@@ -227,7 +228,7 @@ export default function ClaudeAccountsTab() {
       setPendingRemove(null)
     },
   })
-  const dataDir = system?.data_dir || './pentest'
+  const dataDir = system?.data_dir || 'DATA_DIR'
 
   // A sign-in begun from chat goes back there on the new account.
   async function accountAdded(account: ClaudeAccount) {
@@ -320,7 +321,7 @@ export default function ClaudeAccountsTab() {
         <CardContent className="space-y-3">
           <div className="space-y-1.5">
             <Label>Native install</Label>
-            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{`artex-cc claude-account add "Work" --data ${dataDir}`}</pre>
+            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{terminalSignIn(dataDir)}</pre>
           </div>
           <div className="space-y-1.5">
             <Label>In Docker</Label>
