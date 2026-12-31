@@ -48,10 +48,11 @@ Do not expose the web UI to an untrusted network. It can run commands through th
 
 ### Password file
 
-To choose the password in your deployment and skip the setup token, put it in a file and name that file in `ARTEX_WEB_PASSWORD_FILE`. The file holds either the password (one line, 8 to 72 bytes) or its bcrypt hash, starting with `$2a$`, `$2b$` or `$2y$`. Prefer the hash, since someone who reads it still does not have the password. `artex-cc web-password --hash` asks for a password and prints one.
+To choose the password in your deployment and skip the setup token, put it in a file and name that file in `ARTEX_WEB_PASSWORD_FILE`. The file holds either the password (one line, 8 to 72 bytes) or its bcrypt hash, starting with `$2a$`, `$2b$` or `$2y$`, with a cost of at most 15. Other hashes, such as those `htpasswd` makes without `-B`, are refused. Prefer the hash, since someone who reads it still does not have the password. `artex-cc web-password --hash` asks for a password and prints one.
 
 ```sh
 mkdir -p ~/.config/artex-cc
+chmod 700 ~/.config/artex-cc
 (umask 077 && cat > ~/.config/artex-cc/web-password)   # paste the password or hash, then Enter and Ctrl+D
 ```
 
@@ -70,12 +71,12 @@ secrets:
     file: ~/.config/artex-cc/web-password
 ```
 
-Then run `docker compose up -d`. Compose ignores `mode`, `uid` and `gid` for a secret that comes from a file, so the permissions of the file on the host apply in the container.
+Then run `docker compose up -d`. With `-f` options, as for the [SELinux overlay](/docs/troubleshooting/#permission-denied-on-rootclaude-under-selinux), Compose does not read `docker-compose.override.yml` by itself and the setting has no effect: add `-f docker-compose.override.yml` at the end. The banner of a server that uses the file names it. Compose ignores `mode`, `uid` and `gid` for a secret that comes from a file, so the permissions of the file on the host apply in the container.
 
 - `serve` reads the file at every start, and it wins over a password set in any other way. After you change it, run `docker compose restart artex`, or restart `serve`. A changed password ends every session; with the same one, sessions survive. A new hash counts as a change even when the password is the same.
-- `serve` refuses to start when the file is missing, not readable, empty or invalid, or when its mode gives other users any access. Agents' commands run as other users and could otherwise read the password and approve their own work, so use `chmod 600`. As root on Linux, `serve` also checks that an [executor user](#chat-shell) cannot open the file. Without that separation, with `ARTEX_CHAT_SHELL=on` as an ordinary user, agents' commands can read what `serve` can.
+- `serve` refuses to start when the file is missing, not readable, empty or invalid, or when its mode gives other users any access. Agents' commands run as other users and could otherwise read the password and approve their own work, so use `chmod 600`. The same goes for every directory and symbolic link on the way to the file: `serve` refuses a directory that others can write to, since they could put another file in place of yours, and one that belongs to an executor user or, when `serve` is not root, to another ordinary user. In a directory with the sticky bit, such as `/tmp`, the file has to be in a directory of its own, unless the mount is read-only, as Kubernetes mounts secrets. As root on Linux, `serve` also checks that an [executor user](#chat-shell) cannot open the file. Without that separation, with `ARTEX_CHAT_SHELL=on` as an ordinary user, agents' commands can read what `serve` can.
 - Password login is on, also on a loopback listener.
-- While the variable is set, the password cannot be changed through the REST API or with `artex-cc web-password` in the same environment. Both name the file instead.
+- While the variable is set, the password cannot be changed through the REST API or with `artex-cc web-password` in the same environment. Both name the file instead. In a shell without the variable, `web-password` works, but the next start of `serve` applies the file again; it warns about that.
 - Without the variable, the last password stays, and `artex-cc web-password` can change it.
 
 ## Request limits

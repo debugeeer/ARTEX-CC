@@ -129,6 +129,14 @@ docker compose -f docker-compose.yml -f docker-compose.selinux.yml up -d
 
 Do not change it to `:Z`: that labels the directory private to one container, and Claude Code on the host then loses access to its own config. The named volumes need no relabeling.
 
+With `-f`, Compose no longer reads `docker-compose.override.yml` by itself. If you have one, for example for a [password file](/docs/web-ui/#password-file), list it last, in every `docker compose` command:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.selinux.yml -f docker-compose.override.yml up -d
+```
+
+The overlay does not relabel a password file. If `serve` cannot read it (`permission denied`), label it on the host with `chcon -t container_file_t ~/.config/artex-cc/web-password`; relabeling the home directory undoes that. We have not tested this step on an SELinux host.
+
 ## `serve` refuses to start: `ARTEX_EXEC_EGRESS=... installing the firewall failed`
 
 `ARTEX_EXEC_EGRESS` is set (`docker-compose.yml` sets `scope` by default), so `serve` must install the [executor egress](/docs/web-ui/#executor-egress) firewall, and it could not. `serve` exits rather than run chat agents' commands unrestricted. Common causes:
@@ -253,10 +261,15 @@ It asks for the password twice, or reads it from stdin (`docker compose exec -T`
 The [password file](/docs/web-ui/#password-file) cannot be used, and `serve` does not start without the password you declared. The message says why:
 
 - **`no such file or directory` or `is not a regular file`:** the path must exist inside the container. When the host file of a bind mount is missing, Docker can create a directory in its place: remove it and create the file.
+- **`the directory ... has mode ...`:** others can write to a directory on the way to the file, or to a symbolic link's target. Run `chmod go-w` on it, or move the file.
+- **`is directly in ...`:** everyone can create files in that directory, such as `/tmp`. Move the file to a directory of its own.
 - **`has mode ...`:** run `chmod 600` on the file on the host. A Compose secret that comes from `environment:` instead of a file needs `mode: 0400`.
-- **`belongs to uid ...`:** the owner is one of the ids agents' commands run as. Change the owner, or move the range with `ARTEX_EXEC_UID`.
+- **`belongs to uid ...`:** the file, or a directory or link on the way to it, belongs to one of the ids agents' commands run as or, when `serve` is not root, to another user. Change the owner, or move the range with `ARTEX_EXEC_UID`.
 - **`agents' commands can read ...`:** the file system does not enforce the mode. Use a secret from `environment:` with `mode: 0400`, which Compose copies into the container.
 - **`looks like a bcrypt hash but is not a valid one`:** the file must hold the 60 characters of the hash and nothing else, without the `user:` that `htpasswd` prints before it.
+- **`looks like a password hash other than bcrypt`:** make one with `artex-cc web-password --hash` or `htpasswd -B`.
+
+If `serve` starts but ignores the file, and the banner does not name it, the variable did not reach the server. With `-f` options, Compose reads `docker-compose.override.yml` only when you list it as well.
 
 ## Rotating the MCP bearer token
 
