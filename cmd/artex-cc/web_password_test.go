@@ -1,12 +1,67 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/api"
 )
+
+func TestRunWebPassword(t *testing.T) {
+	run := func(env, stdin string, args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := runWebPassword(args, func(string) string { return env }, strings.NewReader(stdin), &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	dir := t.TempDir()
+	if code, _, _ := run("", "battery staple\n", "--data", dir); code != 1 {
+		t.Errorf("a directory serve never used: exit %d", code)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".artex.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		env, stdin string
+		args       []string
+		code       int
+	}{
+		"empty":           {code: 1},
+		"short":           {stdin: "s3cret!", code: 1},
+		"as an argument":  {stdin: "battery staple", args: []string{"s3cret!-one"}, code: 2},
+		"as a flag":       {stdin: "battery staple", args: []string{"--password=s3cret!-one"}, code: 2},
+		"file is in use":  {env: "/run/secrets/x", stdin: "battery staple", code: 1},
+		"half of a hash":  {stdin: "$2a$10$abcdefgh", code: 1},
+		"hash and a file": {env: "/run/secrets/x", args: []string{"--hash"}, code: 1},
+	} {
+		code, stdout, stderr := run(c.env, c.stdin, append([]string{"--data", dir}, c.args...)...)
+		if code != c.code || stderr == "" || stdout != "" {
+			t.Errorf("%s: exit %d, stdout %q, stderr %q", name, code, stdout, stderr)
+		}
+		if strings.Contains(stdout+stderr, "s3cret") {
+			t.Errorf("%s: the output holds the password: %q", name, stderr)
+		}
+		if set, _ := api.LoginState(dir); set {
+			t.Fatalf("%s: a password was set", name)
+		}
+	}
+	code, stdout, stderr := run("/run/secrets/x", "battery staple\n", "--hash")
+	if code != 0 || bcrypt.CompareHashAndPassword([]byte(strings.TrimSpace(stdout)), []byte("battery staple")) != nil {
+		t.Errorf("--hash: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	code, stdout, stderr = run("", "battery staple\n", "--data", dir)
+	if code != 0 || strings.Contains(stdout+stderr, "battery") {
+		t.Errorf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if set, _ := api.LoginState(dir); !set {
+		t.Error("no password was set")
+	}
+}
 
 func TestServeRefusesABadPasswordFile(t *testing.T) {
 	if args := os.Getenv("ARTEX_TEST_SERVE_ARGS"); args != "" {

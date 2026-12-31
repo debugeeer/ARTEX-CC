@@ -57,7 +57,7 @@ func TestPrintWebInfo(t *testing.T) {
 	buf.Reset()
 	printWebInfo(&buf, webInfo{URL: "http://localhost:9400", AuthRequired: true, PasswordSet: true, DataDir: dir})
 	out = buf.String()
-	if strings.Contains(out, "Setup token") || !strings.Contains(out, "password chosen at first login") || !strings.Contains(out, filepath.Join(dir, "auth.json")) {
+	if strings.Contains(out, "Setup token") || !strings.Contains(out, "password chosen at first login") || !strings.Contains(out, "Forgot it:    artex-cc web-password --data "+dir+"\n") {
 		t.Errorf("password set:\n%s", out)
 	}
 	if strings.Contains(out, "Proxy:") || strings.Contains(out, "docker compose") || strings.Contains(out, "Egress:") {

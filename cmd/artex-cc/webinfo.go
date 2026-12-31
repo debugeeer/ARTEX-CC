@@ -109,7 +109,7 @@ func printWebInfo(w io.Writer, i webInfo) {
 		fmt.Fprintf(w, "  Setup token:  %s  (one time, then choose a password)\n", i.SetupToken)
 	case i.PasswordSet:
 		fmt.Fprintln(w, "  Log in:       with the password chosen at first login")
-		fmt.Fprintf(w, "  Forgot it:    delete %s and restart for a new setup token\n", filepath.Join(data, "auth.json"))
+		fmt.Fprintf(w, "  Forgot it:    %s web-password --data %s\n", command, data)
 	case !i.AuthRequired:
 		fmt.Fprintln(w, "  Log in:       not required on this loopback listener")
 	default:

@@ -66,6 +66,8 @@ func main() {
 		cmdIdentity(os.Args[2:])
 	case "web-info":
 		cmdWebInfo(os.Args[2:])
+	case "web-password":
+		cmdWebPassword(os.Args[2:])
 	case "wrapup":
 		cmdWrapup(os.Args[2:])
 	case "traffic":
@@ -103,6 +105,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  tools       List the MCP tool catalog (--json for machine output)")
 	fmt.Fprintln(os.Stderr, "  identity    Issue, rotate or inspect client identity tokens")
 	fmt.Fprintln(os.Stderr, "  web-info    Show the web UI URL and how to log in")
+	fmt.Fprintln(os.Stderr, "  web-password  Set the web UI password from a prompt or stdin")
 	fmt.Fprintln(os.Stderr, "  wrapup      Send a usage-limit wrap-up signal (for a statusline)")
 	fmt.Fprintln(os.Stderr, "  traffic     Purge recorded traffic older than a date")
 	fmt.Fprintln(os.Stderr, "  claude-account  Add, list, check or remove the Claude accounts web UI conversations run as")
