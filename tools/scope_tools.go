@@ -129,46 +129,91 @@ var discoveryChecklistGuide = fmt.Sprintf("a wordlist run of at least %d entries
 
 const discoveryFallback = "Until those are done, record needs_follow_up, or not_applicable with a reason when discovery is out of scope or not permitted."
 
-// evidenceNode matches a fact, finding or intent that coverage evidence names by
-// id. "fact: 12" is left out, since prose such as "finding: 3 hosts" reads alike.
-var evidenceNode = regexp.MustCompile(`(?i)\b(fact|finding|intent)s?(?:[ _-]?ids?[ :=]*|[ :=-]?)#?(\d+)\b`)
-
-var (
-	evidenceBareID   = regexp.MustCompile(`^#?(\d+)$`)
-	evidenceExchange = regexp.MustCompile(`\b(?:tcp-\d{12,}|\d{9,})-\d{4}\b`)
+const (
+	evidenceCaptureID  = `ev[0-9a-f]{16}`
+	evidenceExchangeID = `(?:tcp-\d{12,}|\d{9,})-\d{4}`
 )
 
-// missingEvidence returns the first fact, finding or intent that evidence names
-// and the engagement does not have, and how many it names.
-func missingEvidence(ctx context.Context, store Store, taskID, explorationID int64, evidence string) (missing string, named int, err error) {
-	refs := evidenceNode.FindAllStringSubmatch(evidence, -1)
-	if m := evidenceBareID.FindStringSubmatch(strings.TrimSpace(evidence)); m != nil {
-		refs = [][]string{{m[0], "", m[1]}}
-	}
-	for _, ref := range refs {
-		kind := strings.ToLower(ref[1])
-		id, err := strconv.ParseInt(ref[2], 10, 64)
-		if err != nil {
-			return ref[0], len(refs), nil
-		}
-		node, err := findNode(ctx, store, explorationID, id)
-		if err != nil {
-			return "", 0, err
-		}
-		if node != nil && (node.Kind == kind || kind == "" && (node.Kind == KindFact || node.Kind == KindIntent || node.Kind == KindFinding)) {
-			continue
-		}
-		found := false
-		if kind == "" || kind == KindFinding {
-			if found, err = store.FindingExists(ctx, taskID, id); err != nil {
-				return "", 0, err
+var (
+	// evidenceIDsOnly matches evidence that holds ids and the words that label
+	// them, and nothing else.
+	evidenceIDsOnly = regexp.MustCompile(`(?i)^(?:(?:fact|finding|intent|node|exchange|stream|capture|id)s?|traffic|evidence|and|` +
+		evidenceCaptureID + `|(?:tcp-)?\d+-\d+|\d+|[\s,;:=#&+()_-])+\.?$`)
+	evidenceIDToken = regexp.MustCompile(`(?i)(fact|finding|intent|node|exchange|stream|traffic|capture|evidence)|(` +
+		evidenceCaptureID + `)|((?:tcp-)?\d+-\d+)|(\d+)`)
+	// evidenceInProse leaves out "fact: 12", since "finding: 3 hosts" reads alike.
+	evidenceInProse = regexp.MustCompile(`(?i)\b(?:(` + evidenceCaptureID + `)|(` + evidenceExchangeID + `)|` +
+		`(fact|finding|intent)s?(?:[ _-]?ids?[ :=]*|[ :=-]?)#?(\d+))\b`)
+)
+
+// evidenceRef is a record that coverage evidence names. kind is a node kind,
+// "traffic", "capture", or empty for a number without a label.
+type evidenceRef struct{ kind, id string }
+
+func (r evidenceRef) String() string { return strings.TrimSpace(r.kind + " " + r.id) }
+
+// evidenceRefs returns what evidence names, and whether it holds nothing else.
+func evidenceRefs(evidence string) (refs []evidenceRef, only bool) {
+	evidence = strings.TrimSpace(evidence)
+	if evidenceIDsOnly.MatchString(evidence) {
+		kind := ""
+		for _, m := range evidenceIDToken.FindAllStringSubmatch(evidence, -1) {
+			switch {
+			case m[1] != "":
+				switch kind = strings.ToLower(m[1]); kind {
+				case "exchange", "stream":
+					kind = "traffic"
+				case "node", "capture", "evidence":
+					kind = ""
+				}
+			case m[2] != "":
+				refs = append(refs, evidenceRef{"capture", m[2]})
+			case m[3] != "":
+				refs = append(refs, evidenceRef{"traffic", m[3]})
+			default:
+				refs = append(refs, evidenceRef{kind, m[4]})
 			}
 		}
-		if !found {
-			return ref[0], len(refs), nil
+		return refs, len(refs) > 0
+	}
+	for _, m := range evidenceInProse.FindAllStringSubmatch(evidence, -1) {
+		switch {
+		case m[1] != "":
+			refs = append(refs, evidenceRef{"capture", m[1]})
+		case m[2] != "":
+			refs = append(refs, evidenceRef{"traffic", m[2]})
+		default:
+			refs = append(refs, evidenceRef{strings.ToLower(m[3]), m[4]})
 		}
 	}
-	return "", len(refs), nil
+	return refs, false
+}
+
+// recorded reports whether the engagement has what r names. Traffic is not kept
+// per engagement, so an exchange only has to be in the recorded traffic.
+func (r evidenceRef) recorded(ctx context.Context, reg *Registry, store Store, taskID, explorationID int64) (bool, error) {
+	switch r.kind {
+	case "traffic":
+		return reg.trafficExists(r.id)
+	case "capture":
+		c, err := store.CommandCapture(ctx, taskID, strings.ToLower(r.id))
+		return c != nil, err
+	}
+	id, err := strconv.ParseInt(r.id, 10, 64)
+	if err != nil {
+		return false, nil //nolint:nilerr // no record has an id that long
+	}
+	node, err := findNode(ctx, store, explorationID, id)
+	if err != nil {
+		return false, err
+	}
+	if node != nil && (node.Kind == r.kind || r.kind == "" && (node.Kind == KindFact || node.Kind == KindIntent || node.Kind == KindFinding)) {
+		return true, nil
+	}
+	if r.kind == "" || r.kind == KindFinding {
+		return store.FindingExists(ctx, taskID, id)
+	}
+	return false, nil
 }
 
 func makeRecordCoverage(reg *Registry, store Store, taskID, explorationID int64) Tool {
@@ -186,7 +231,7 @@ func makeRecordCoverage(reg *Registry, store Store, taskID, explorationID int64)
 			"surface":   str("what was examined: a URL, endpoint, parameter, host or feature"),
 			"risk_area": str("risk class, e.g. sqli, xss, idor, content_discovery"),
 			"outcome":   enm([]string{"reported", "no_issue_found", "ruled_out", "not_applicable", "needs_follow_up"}, "result for this surface and risk class"),
-			"evidence":  str(`required for no_issue_found: what shows the test, named as "fact 12", "finding 3", "intent 7" or by its traffic id. What it names must be recorded in this engagement; other text is stored with a note that nothing recorded backs it`),
+			"evidence":  str(`required for no_issue_found: what shows the test, named as "fact 12", "finding 3", "intent 7", by its traffic id or by the evidence_id capture_command_output returned. Ids alone are refused when one is not recorded in this engagement; a description is stored, with a note when nothing recorded backs it`),
 			"reason":    str("required for ruled_out and not_applicable: why"),
 			"discovery_checklist": obj(map[string]any{
 				"wordlist":          str("wordlist run against the surface, e.g. /opt/wordlists/common.txt"),
@@ -222,31 +267,36 @@ func makeRecordCoverage(reg *Registry, store Store, taskID, explorationID int64)
 					return errResult("discovery_checklist incomplete, missing: " + strings.Join(missing, "; ") + ". " + discoveryFallback), nil
 				}
 			}
-			missing, named, err := missingEvidence(ctx, store, taskID, explorationID, e.Evidence)
-			if err != nil {
-				return errResult("check evidence: " + err.Error()), nil
-			}
-			if missing != "" {
-				return errResult(fmt.Sprintf("evidence names %q, but this engagement has no such fact, finding or intent; name one it has, or describe the test without an id", missing)), nil
+			refs, only := evidenceRefs(e.Evidence)
+			var missing []string
+			backed, unchecked := false, false
+			for _, ref := range refs {
+				if ref.kind == "traffic" && reg.trafficExists == nil {
+					unchecked = true
+					continue
+				}
+				found, err := ref.recorded(ctx, reg, store, taskID, explorationID)
+				if err != nil {
+					return errResult("check evidence: " + err.Error()), nil
+				}
+				if found {
+					backed = true
+				} else {
+					missing = append(missing, ref.String())
+				}
 			}
 			result := "recorded"
-			exchanges := evidenceExchange.FindAllString(e.Evidence, -1)
-			switch {
-			case len(exchanges) > 0 && reg.trafficExists == nil:
-				result += "; the traffic id in the evidence was not checked, since this server runs without the recording proxy"
-			case len(exchanges) == 0 && named == 0 && strings.TrimSpace(e.Evidence) != "":
-				result += `; the evidence names no fact, finding, intent or exchange, so nothing recorded backs this entry. Record it again with one, such as "fact 12", to back it`
-			}
-			if reg.trafficExists != nil {
-				for _, id := range exchanges {
-					found, err := reg.trafficExists(id)
-					if err != nil {
-						return errResult("check evidence: " + err.Error()), nil
-					}
-					if !found {
-						return errResult(fmt.Sprintf("evidence names traffic %s, which is not in the recorded traffic; take the id from traffic_search", id)), nil
-					}
+			if len(missing) > 0 {
+				notFound := "evidence names " + strings.Join(missing, ", ") + ", not found among this engagement's facts, findings, intents and capture_command_output runs or in the recorded traffic"
+				if only {
+					return errResult(notFound + "; name one that is recorded, or describe the test"), nil
 				}
+				result += "; the " + notFound
+			}
+			if unchecked {
+				result += "; the traffic id in the evidence was not checked, since this server runs without the recording proxy"
+			} else if !backed && strings.TrimSpace(e.Evidence) != "" {
+				result += `; the evidence names no recorded fact, finding, intent, exchange or capture, so nothing recorded backs this entry. Record it again with one, such as "fact 12", to back it`
 			}
 			if err := store.RecordCoverage(ctx, taskID, e); err != nil {
 				return errResult(err.Error()), nil

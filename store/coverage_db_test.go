@@ -260,12 +260,25 @@ func TestRecordCoverageChecksNamedEvidence(t *testing.T) {
 		VALUES('1766000000-0001',1,'t','GET','/','http://t/',200,'text/html',0,0,'')`); err != nil {
 		t.Fatal(err)
 	}
+	capture := func(task int64, evidenceID string) {
+		t.Helper()
+		id, err := s.StartCommandCapture(ctx, task, "id", "", []byte{})
+		if err == nil {
+			err = s.FinishCommandCapture(ctx, id, evidenceID, "", 0)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const captured, otherCaptured, absent = "ev00000000c0ffee01", "ev00000000c0ffee02", "ev00000000c0ffee03"
+	capture(taskID, captured)
+	capture(otherTask, otherCaptured)
 	withProxy, noProxy := tools.NewRegistry(), tools.NewRegistry()
 	tools.RegisterAll(noProxy, s, taskID, expID)
 	tools.RegisterAll(withProxy, s, taskID, expID)
 	tools.RegisterTrafficTools(withProxy, tr, s, taskID, expID, nil)
 
-	const unbacked, unchecked = "names no fact, finding, intent or exchange", "was not checked"
+	const unbacked, unchecked = "names no recorded fact, finding, intent, exchange or capture", "was not checked"
 	for i, c := range []struct {
 		reg      *tools.Registry
 		evidence string
@@ -292,6 +305,20 @@ func TestRecordCoverageChecksNamedEvidence(t *testing.T) {
 		{withProxy, "traffic 1766000000-0002", "1766000000-0002", ""},
 		{withProxy, "1766000000-0002, 1766000000-0001", "1766000000-0002", ""},
 		{withProxy, "tcp-1766000000000-0001", "tcp-1766000000000-0001", ""},
+		{withProxy, "traffic 1766000000-2", "1766000000-2", ""},
+		{withProxy, fmt.Sprintf("fact %d, traffic 1766000000-0002", fact), "1766000000-0002", ""},
+		{withProxy, fmt.Sprintf("facts %d, 999999999", fact), "fact 999999999", ""},
+		{withProxy, fmt.Sprintf("fact: %d", fact), "", ""},
+		{withProxy, "in fact 999999999 requests got a 403", "", "names fact 999999999, not found"},
+		{withProxy, "in fact 999999999 requests got a 403", "", unbacked},
+		{withProxy, fmt.Sprintf("fact %d shows it, fact 999999999 as well", fact), "", "names fact 999999999, not found"},
+		{withProxy, "traffic 1766000000-0002 returned 401", "", "names traffic 1766000000-0002, not found"},
+		{withProxy, captured, "", ""},
+		{withProxy, fmt.Sprintf("evidence_id: %s, fact %d", captured, fact), "", ""},
+		{withProxy, "sqlmap output in " + captured + " shows no injection", "", ""},
+		{withProxy, absent, absent, ""},
+		{withProxy, "evidence " + otherCaptured, otherCaptured, ""},
+		{withProxy, "sqlmap output in " + otherCaptured, "", "names capture " + otherCaptured + ", not found"},
 		{noProxy, "traffic 1766000000-0001", "", unchecked},
 		{noProxy, fmt.Sprintf("fact %d", fact), "", ""},
 	} {
