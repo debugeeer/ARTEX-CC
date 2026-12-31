@@ -89,12 +89,11 @@ function DockerTerminal() {
       </p>
       <Command label="Copy the terminal command">{DOCKER_TERMINAL_SIGN_IN}</Command>
       <p className="text-xs text-muted-foreground">
-        In the Docker image, signing in with a pasted code failed with Claude Code 2.1.333 and 2.1.337 (
+        A pasted code failed in the Docker image with Claude Code 2.1.333 and 2.1.337. It works with 2.1.354 (
         <a href={`${SOURCE_URL}/issues/618`} target="_blank" rel="noopener noreferrer" className="text-primary underline">
           issue 618
         </a>
-        ), and it is not confirmed to work with later versions. If it stops at <Code>Couldn't log in:</Code> with
-        no reason after it, use another way.
+        ).
       </p>
     </div>
   )
@@ -108,17 +107,17 @@ function RemoteDocker() {
         host, use one of these ways.
       </p>
       <div className="space-y-2">
-        <p className="font-medium">Forward the ports, then sign in below</p>
+        <p className="font-medium">Paste a code in a terminal</p>
+        <DockerTerminal />
+      </div>
+      <div className="space-y-2">
+        <p className="font-medium">Or forward the ports, then sign in below</p>
         <p className="text-xs text-muted-foreground">
           Run this on the computer this browser runs on, and keep that SSH session open until the sign-in is done. Replace{' '}
           <Code>{DOCKER_SSH}</Code> with your SSH login on the machine that runs Docker. That may not be the host in this
           page's address, for example behind a reverse proxy.
         </p>
         <Command label="Copy the SSH command">{sshForward(DOCKER_SSH)}</Command>
-      </div>
-      <div className="space-y-2">
-        <p className="font-medium">Or paste a code in a terminal</p>
-        <DockerTerminal />
       </div>
     </div>
   )
