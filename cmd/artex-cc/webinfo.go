@@ -21,6 +21,7 @@ type webInfo struct {
 	AuthRequired bool
 	PasswordSet  bool
 	SetupToken   string
+	PasswordFile string
 	DataDir      string
 	ProxyAddr    string
 	Container    string // "docker", "podman" or "" outside a container
@@ -90,12 +91,19 @@ func printWebInfo(w io.Writer, i webInfo) {
 	if abs, err := filepath.Abs(data); err == nil {
 		data = abs
 	}
+	command := "artex-cc"
+	if i.Container != "" {
+		command = i.Container + " compose exec artex artex-cc"
+	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, rule)
 	fmt.Fprintln(w, "  ARTEX-CC web UI")
 	fmt.Fprintln(w)
 	fmt.Fprintf(w, "  Open:         %s\n", i.URL)
 	switch {
+	case i.PasswordFile != "":
+		fmt.Fprintf(w, "  Log in:       with the password in %s (%s)\n", i.PasswordFile, webPasswordFileEnv)
+		fmt.Fprintln(w, "  Change it:    in that file, then restart")
 	case i.SetupToken != "":
 		fmt.Fprintf(w, "  First login:  %s/setup#token=%s\n", i.URL, i.SetupToken)
 		fmt.Fprintf(w, "  Setup token:  %s  (one time, then choose a password)\n", i.SetupToken)
@@ -130,11 +138,7 @@ func printWebInfo(w io.Writer, i webInfo) {
 	case api.EgressOff:
 		fmt.Fprintln(w, "  Egress:       off (chat agents' commands can connect anywhere)")
 	}
-	again := "artex-cc web-info --data " + data
-	if i.Container != "" {
-		again = i.Container + " compose exec artex " + again
-	}
-	fmt.Fprintf(w, "  Show again:   %s\n", again)
+	fmt.Fprintf(w, "  Show again:   %s web-info --data %s\n", command, data)
 	fmt.Fprintln(w, rule)
 	fmt.Fprintln(w)
 }
@@ -175,6 +179,7 @@ func cmdWebInfo(args []string) {
 		AuthRequired: true,
 		PasswordSet:  passwordSet,
 		SetupToken:   token,
+		PasswordFile: os.Getenv(webPasswordFileEnv),
 		DataDir:      *dataDir,
 		ProxyAddr:    os.Getenv("ARTEX_PUBLIC_PROXY"),
 		Container:    containerRuntime(),

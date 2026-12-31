@@ -58,8 +58,10 @@ func (a *API) loadAuth() (AuthConfig, bool) {
 	return cfg, cfg.PasswordHash != ""
 }
 
-// lockAuth guards a read and rewrite of auth.json against other
-// processes too.
+// lockAuth guards a read and rewrite of auth.json, against web-password in
+// another process too: a session renewal would otherwise put back the password
+// it had just replaced. web-password needs the same lock, so where the file
+// system has none it refuses to run and the mutex is enough.
 func (a *API) lockAuth() (unlock func()) {
 	a.authMu.Lock()
 	if a.files == nil {
@@ -410,6 +412,10 @@ func (a *API) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) handleAuthChangePassword(w http.ResponseWriter, r *http.Request) {
+	if a.passwordFile {
+		writeError(w, http.StatusConflict, "the password comes from the file ARTEX_WEB_PASSWORD_FILE names: change that file and restart the server")
+		return
+	}
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
