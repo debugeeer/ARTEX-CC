@@ -409,3 +409,39 @@ func TestGraphOverviewReportsUnreadableCoverageAndCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestGenerateReportListsCoverageGaps(t *testing.T) {
+	t.Parallel()
+	s := testDB(t)
+	ctx := context.Background()
+	taskID, expID := testEngagement(t, s, "coverage-report")
+	if _, err := s.AddNode(ctx, expID, KindGoal, map[string]any{"text": "find ssrf", "vulnclass": "ssrf"}, 5, "open", "planner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExecContext(ctx, `INSERT INTO coverage_ledger(task_id, surface, risk_area, outcome, evidence, reason) VALUES
+		($1,'/a','sqli','no_issue_found','',''), ($1,$2,'xss','needs_follow_up','',''), ($1,'/done','sqli','reported','','')`,
+		taskID, "/b` ![x](http://evil.example/p) <b>"); err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry()
+	tools.RegisterReportTools(reg, s, taskID, expID)
+	tool, _ := reg.Lookup("generate_report")
+	r, err := tool.Run(ctx, json.RawMessage(`{}`))
+	if err != nil || r.IsError {
+		t.Fatalf("generate_report: %v %s", err, r.Content)
+	}
+	for _, want := range []string{
+		"## Coverage gaps\n",
+		"- Ledger entries: 3, open gaps: 3\n",
+		"- unrecorded_risk_class `ssrf`\n",
+		"- missing_evidence `/a` `sqli`\n",
+		"- needs_follow_up ``/b` ![x](http://evil.example/p) <b>`` `xss`\n",
+	} {
+		if !strings.Contains(r.Content, want) {
+			t.Errorf("report lacks %q:\n%s", want, r.Content)
+		}
+	}
+	if strings.Contains(r.Content, "/done") {
+		t.Errorf("report lists a surface without a gap:\n%s", r.Content)
+	}
+}

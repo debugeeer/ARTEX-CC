@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - `record_coverage` refuses `no_issue_found` without `evidence`, and `ruled_out` or `not_applicable` without a `reason`, as its schema already asked. It also refuses evidence that is nothing but ids when none of them is a fact, finding, intent or evidence file of the engagement, or an exchange in the recorded traffic. Other evidence is stored as before, and the result names the ids in it that were not found and says when nothing recorded backs the entry.
 - `graph_overview` and `engagement_status` count the same coverage gaps as the Coverage page: entries without the evidence or reason they need and goals' risk classes without an entry, besides `needs_follow_up`. `coverage` has a new `unexamined` field with the number of those risk classes. `graph_overview` returns an error when it cannot read coverage or credentials, instead of showing fewer.
+- `generate_report` fills its **Coverage gaps** section, so a report says what was left untested. It was always missing, although the tool's description names coverage.
 
 ## [0.16.0] - 2026-12-30
 

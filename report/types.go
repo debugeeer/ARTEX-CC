@@ -75,9 +75,9 @@ type CoverageGap struct {
 
 func (g CoverageGap) String() string {
 	if g.Surface == "" {
-		return g.Kind + " " + g.RiskArea
+		return g.Kind + " " + inlineCode(g.RiskArea)
 	}
-	return g.Kind + " " + g.Surface + " " + g.RiskArea
+	return g.Kind + " " + inlineCode(g.Surface) + " " + inlineCode(g.RiskArea)
 }
 
 // CoverageCompleteness is the overall completeness assessment of test coverage.

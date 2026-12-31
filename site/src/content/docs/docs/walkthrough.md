@@ -764,6 +764,11 @@ The tool produces a full Markdown penetration test report:
 
 ### 3. [MEDIUM] No rate limiting on /auth/login endpoint
 ...
+
+## Coverage gaps
+
+- Ledger entries: 3, open gaps: 1
+- unrecorded_risk_class `information-disclosure`
 ```
 
 ### Close the engagement

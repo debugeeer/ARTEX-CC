@@ -300,7 +300,7 @@ func TestMarkdownWithCoverage(t *testing.T) {
 		},
 	}
 	out := Markdown(in)
-	for _, want := range []string{"Coverage gaps", "Completeness", "partial", "not all tested", "Ledger entries: 1", "open gaps: 1", "needs_follow_up /a xss"} {
+	for _, want := range []string{"Coverage gaps", "Completeness", "partial", "not all tested", "Ledger entries: 1", "open gaps: 1", "needs_follow_up `/a` `xss`"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in coverage output", want)
 		}
@@ -320,7 +320,7 @@ func TestMarkdownCoverageWithoutCompleteness(t *testing.T) {
 	if strings.Contains(out, "Completeness") {
 		t.Error("should not contain completeness when nil")
 	}
-	if !strings.Contains(out, "unrecorded sqli") {
+	if !strings.Contains(out, "unrecorded `sqli`") {
 		t.Error("should render gap without surface")
 	}
 }
@@ -564,11 +564,11 @@ func TestQualityBulletsNoTraffic(t *testing.T) {
 func TestCoverageGapString(t *testing.T) {
 	t.Parallel()
 	g1 := CoverageGap{Kind: "missing", Surface: "/login", RiskArea: "sqli"}
-	if s := g1.String(); s != "missing /login sqli" {
+	if s := g1.String(); s != "missing `/login` `sqli`" {
 		t.Errorf("got %q", s)
 	}
 	g2 := CoverageGap{Kind: "unrecorded", RiskArea: "xss"}
-	if s := g2.String(); s != "unrecorded xss" {
+	if s := g2.String(); s != "unrecorded `xss`" {
 		t.Errorf("got %q", s)
 	}
 }
