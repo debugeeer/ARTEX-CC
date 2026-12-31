@@ -279,17 +279,14 @@ func TestReadWebPasswordFileAsRoot(t *testing.T) {
 		}
 	}
 	ec := tools.ExecConfig{Drop: true, UID: DefaultExecID, GID: DefaultExecID}
-	open := func() error {
-		return asExecutor(ec.UID, ec.GID, func() error { _, err := os.ReadFile(path); return err })
-	}
 	if _, err := ReadWebPasswordFile(path, ec); err != nil {
 		t.Error(err)
 	}
 	if _, err := ReadWebPasswordFile(path, tools.ExecConfig{Drop: true, UID: 1<<31 - 2 - execIDRange, GID: 1}); err != nil {
 		t.Errorf("executor ids that may not be mapped: %v", err)
 	}
-	if err := open(); !errors.Is(err, os.ErrPermission) {
-		t.Errorf("an executor reading the file: %v", err)
+	if executorCanOpen(path, ec) {
+		t.Error("an executor can open a private file")
 	}
 	if err := os.Chown(path, 1000, 1000); err != nil {
 		t.Fatal(err)
@@ -309,8 +306,8 @@ func TestReadWebPasswordFileAsRoot(t *testing.T) {
 	if err := os.Chmod(path, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := open(); err != nil {
-		t.Fatalf("the executor check cannot see a readable file: %v", err)
+	if !executorCanOpen(path, ec) {
+		t.Error("the executor check does not see a readable file")
 	}
 	if _, err := ReadWebPasswordFile(path, ec); err == nil {
 		t.Error("a world-readable file was accepted")
@@ -508,48 +505,47 @@ func TestCheckServeUserRefusesAnotherUsersDirectory(t *testing.T) {
 }
 
 func TestLoginStateWritersTakeTheLock(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".artex.json"), nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
-	h := a.Handler()
 	next := parsePassword(t, testHash(t, "correct horse"))
-	if _, err := SetWebPassword(dir, next); err != nil {
-		t.Fatal(err)
+	post := func(path, body string) func(*API, string, *http.Cookie) {
+		return func(a *API, _ string, cookie *http.Cookie) { authDo(a.Handler(), "POST", path, body, cookie) }
 	}
-	cookie := loginCookie(t, h, "correct horse")
-	other := NewFileStore(dir)
-	for _, c := range []struct {
-		name string
-		run  func()
-	}{
-		{"login", func() { authDo(h, "POST", "/api/auth/login", `{"password":"correct horse"}`) }},
-		{"setup", func() { authDo(h, "POST", "/api/auth/init", `{"password":"correct horse"}`) }},
-		{"password change", func() {
-			authDo(h, "POST", "/api/auth/change-password", `{"current_password":"wrong horse","new_password":"battery staple"}`, cookie)
-		}},
-		{"logout", func() { authDo(h, "POST", "/api/auth/logout", "", cookie) }},
-		{"setup token", func() { _, _ = a.IssueSetupToken() }},
-		{"web-password", func() { _, _ = SetWebPassword(dir, next) }},
-		{"password file", func() { _, _ = a.UsePasswordFile(next, "/pw") }},
+	for name, run := range map[string]func(a *API, dir string, cookie *http.Cookie){
+		"login":           post("/api/auth/login", `{"password":"correct horse"}`),
+		"setup":           post("/api/auth/init", `{"password":"correct horse"}`),
+		"password change": post("/api/auth/change-password", `{"current_password":"correct horse","new_password":"battery staple"}`),
+		"logout":          post("/api/auth/logout", ""),
+		"setup token":     func(a *API, _ string, _ *http.Cookie) { _, _ = a.IssueSetupToken() },
+		"password file":   func(a *API, _ string, _ *http.Cookie) { _, _ = a.UsePasswordFile(next, "/pw") },
+		"web-password":    func(_ *API, dir string, _ *http.Cookie) { _, _ = SetWebPassword(dir, next) },
 	} {
-		unlock, err := other.Lock(authLockFile)
-		if err != nil {
-			t.Fatal(err)
-		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			c.run()
-		}()
-		select {
-		case <-done:
-			t.Errorf("%s did not wait for the lock", c.name)
-		case <-time.After(300 * time.Millisecond):
-		}
-		unlock()
-		<-done
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, ".artex.json"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := SetWebPassword(dir, next); err != nil {
+				t.Fatal(err)
+			}
+			a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
+			cookie := loginCookie(t, a.Handler(), "correct horse")
+			unlock, err := NewFileStore(dir).Lock(authLockFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				run(a, dir, cookie)
+			}()
+			select {
+			case <-done:
+				t.Error("did not wait for the lock")
+			case <-time.After(1500 * time.Millisecond):
+			}
+			unlock()
+			<-done
+		})
 	}
 }
 
