@@ -43,6 +43,8 @@ func TestReadWebPassword(t *testing.T) {
 		" spaces stay ":                      " spaces stay ",
 		"pässwörter":                         "pässwörter",
 		"$20 a month":                        "$20 a month",
+		"$ecret$tuff: {x}":                   "$ecret$tuff: {x}",
+		"a {SHA} $6$ inside":                 "a {SHA} $6$ inside",
 		strings.Repeat("x", 72):              strings.Repeat("x", 72),
 		hash + "\n":                          "correct horse",
 		strings.Replace(hash, "2a", "2b", 1): "correct horse",
@@ -55,6 +57,9 @@ func TestReadWebPassword(t *testing.T) {
 		if bcrypt.CompareHashAndPassword([]byte(got), []byte(login)) != nil {
 			t.Errorf("%q does not let %q log in", in, login)
 		}
+	}
+	if _, err := ReadWebPassword(strings.NewReader(hash[:4] + "15" + hash[6:])); err != nil {
+		t.Errorf("cost 15: %v", err)
 	}
 	for name, in := range map[string]string{
 		"empty":              "",
@@ -72,6 +77,18 @@ func TestReadWebPassword(t *testing.T) {
 		"htpasswd line":      "admin:" + hash,
 		"unknown version":    strings.Replace(hash, "2a", "2x", 1),
 		"cost out of range":  hash[:4] + "99" + hash[6:],
+		"cost too high":      hash[:4] + "16" + hash[6:],
+		"apr1":               "$apr1$s3cretsa$s3crets3crets3crets3cr",
+		"htpasswd default":   "admin:$apr1$s3cretsa$s3crets3crets3crets3cr",
+		"SHA-1":              "{SHA}s3crets3crets3crets3crets3cr=",
+		"htpasswd SHA-1":     "admin:{SHA}s3crets3crets3crets3crets3cr=",
+		"salted SHA-512":     "{ssha512}s3crets3crets3cret",
+		"MD5 crypt":          "$1$s3cret$s3crets3crets3cret",
+		"SHA-256 crypt":      "$5$s3cret$s3crets3crets3cret",
+		"shadow line":        "root:$6$s3cret$s3crets3crets3cret:19000:0:99999:7:::",
+		"yescrypt":           "$y$j9T$s3cret$s3crets3crets3cret",
+		"Argon2":             "$argon2id$v=19$m=65536,t=3,p=4$s3cret$s3crets3cret",
+		"PBKDF2":             "$pbkdf2-sha512$310000$s3cret$s3crets3cret",
 		"hash and more":      hash + "\ns3cret!-more",
 	} {
 		_, err := ReadWebPassword(strings.NewReader(in))

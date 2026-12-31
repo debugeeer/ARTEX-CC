@@ -20,10 +20,13 @@ import (
 const (
 	maxPasswordLen      = 72 // bcrypt takes no more
 	maxWebPasswordInput = 4 << 10
+	maxBcryptCost       = 15 // each step doubles the work of a login attempt
 )
 
 var (
 	bcryptMark = regexp.MustCompile(`\$2[a-z]?\$`)
+	// otherHash matches a crypt or LDAP hash, also after a user name.
+	otherHash  = regexp.MustCompile(`^([^:]*:)?(\$(1|5|6|7|y|gy|apr1|md5|sha1|s0|(argon2|scrypt|pbkdf2|bcrypt)[a-z0-9-]*)\$|(?i:\{(S?SHA|S?MD5|CRYPT|BCRYPT|SCRYPT|BLF|ARGON2|PBKDF2)[a-z0-9._-]*\}))`)
 	bcryptHash = regexp.MustCompile(`^\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$`)
 )
 
@@ -46,10 +49,16 @@ func ReadWebPassword(r io.Reader) (WebPassword, error) {
 	case bcryptMark.MatchString(s):
 		// A cut hash, or the user:hash line htpasswd prints, must not become
 		// the password itself.
-		if _, err := bcrypt.Cost([]byte(s)); err != nil || !bcryptHash.MatchString(s) {
+		cost, err := bcrypt.Cost([]byte(s))
+		if err != nil || !bcryptHash.MatchString(s) {
 			return WebPassword{}, errors.New("this looks like a bcrypt hash but is not a valid one: give the 60 characters from $2a$, $2b$ or $2y$ on and nothing else")
 		}
+		if cost > maxBcryptCost {
+			return WebPassword{}, fmt.Errorf("the bcrypt hash has cost %d, and every login attempt would take that much work: use %d or less", cost, maxBcryptCost)
+		}
 		return WebPassword{hash: s}, nil
+	case otherHash.MatchString(s):
+		return WebPassword{}, errors.New("this looks like a password hash other than bcrypt, which would itself become the password: give a bcrypt hash (htpasswd -B, or artex-cc web-password --hash) or the password")
 	case !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool { return !unicode.IsPrint(r) }):
 		return WebPassword{}, errors.New("the password must be one line of UTF-8 text without control or invisible characters")
 	case len(s) < minPasswordLen:
