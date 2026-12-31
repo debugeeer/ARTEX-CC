@@ -82,8 +82,9 @@ function ApprovalToast({ onView, onDismiss }: { onView: () => void; onDismiss: (
 }
 
 // Shows one toast while calls wait for approval. The function returned undoes
-// a dismissal, for a call that came after it.
-export function useApprovalToast(): () => void {
+// a dismissal, for a call that came after it. View calls closeOverlays, which
+// has to be stable.
+export function useApprovalToast(closeOverlays: () => void): () => void {
   const { pathname } = useLocation()
   const { data: count = 0 } = useQuery(approvalCount)
   const [dismissed, setDismissed] = useState(false)
@@ -102,7 +103,10 @@ export function useApprovalToast(): () => void {
     const id = toast.custom(
       id => (
         <ApprovalToast
-          onView={() => toast.dismiss(id)}
+          onView={() => {
+            toast.dismiss(id)
+            closeOverlays()
+          }}
           onDismiss={() => {
             toast.dismiss(id)
             // The whole layout renders again, which must not hold up the exit.
@@ -120,7 +124,7 @@ export function useApprovalToast(): () => void {
     return () => {
       toast.dismiss(id)
     }
-  }, [show])
+  }, [show, closeOverlays])
 
   return useCallback(() => setDismissed(false), [])
 }

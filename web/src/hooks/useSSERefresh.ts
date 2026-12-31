@@ -85,10 +85,10 @@ function changeUnownedToast(a: ChangeUnownedAlert) {
   }
 }
 
-export function useSSERefresh() {
+export function useSSERefresh(closeOverlays: () => void) {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
-  const showApprovalAgain = useApprovalToast()
+  const showApprovalAgain = useApprovalToast(closeOverlays)
   const unownedToasts = useRef(new Set<number>())
 
   useEffect(

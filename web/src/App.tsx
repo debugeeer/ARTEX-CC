@@ -73,7 +73,6 @@ function PagePendingBar() {
 }
 
 function MainLayout() {
-  useSSERefresh()
   useKeyboardShortcuts()
   useDocumentTitle()
 
@@ -83,14 +82,17 @@ function MainLayout() {
   const [showPalette, setShowPalette] = useState(false)
   const toggleHelp = useCallback(() => setShowHelp(v => !v), [])
   const togglePalette = useCallback(() => setShowPalette(v => !v), [])
+  const closeOverlays = useCallback(() => {
+    setMobileMenuOpen(false)
+    setShowHelp(false)
+    setShowPalette(false)
+  }, [])
+  useSSERefresh(closeOverlays)
   const { sidebar_collapsed, setSidebarCollapsed, content_layout } = usePreferences()
   const mainRef = useRef<HTMLElement>(null)
 
   useLayoutEffect(() => {
     if (mainRef.current) mainRef.current.scrollTop = 0
-    setMobileMenuOpen(false)
-    setShowHelp(false)
-    setShowPalette(false)
   }, [pathname])
 
   useEffect(() => {

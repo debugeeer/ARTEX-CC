@@ -24,8 +24,10 @@ const { useSSERefresh } = await import('../useSSERefresh')
 
 const title = 'A tool call is waiting for your approval'
 
+const closeOverlays = () => {}
+
 function Layout() {
-  useSSERefresh()
+  useSSERefresh(closeOverlays)
   const { pathname, search } = useLocation()
   const [dialog, setDialog] = useState(false)
   return (
