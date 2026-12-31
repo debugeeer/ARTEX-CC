@@ -265,8 +265,13 @@ func (m *mentionScan) check(ctx context.Context, left []refusal, refused func(sh
 		return out, mentioned{}, nil
 	}
 	sent := mentioned{to: slices.Compact(slices.Sorted(slices.Values(m.urls)))}
-	for _, r := range left {
-		sent.hosts = append(sent.hosts, r.target)
+	// The card lists the hosts the operator decides on first.
+	for _, own := range []bool{false, true} {
+		for _, r := range left {
+			if ownHost(r.target) == own {
+				sent.hosts = append(sent.hosts, r.target)
+			}
+		}
 	}
 	out, ok, err = again(m.unsent(sent.to[0]))
 	if err != nil {

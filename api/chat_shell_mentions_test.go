@@ -546,6 +546,9 @@ func TestShellGateSentMentions(t *testing.T) {
 	if err != nil || msg != "" || checked.mentioned.ask || !slices.Equal(checked.mentioned.hosts, []string{"127.0.0.1"}) {
 		t.Errorf("a callback host the engagement minted, next to loopback: %q %+v %v", msg, checked.mentioned, err)
 	}
+	if _, checked := mentionVerdict(t, "curl -d 'a=http://127.0.0.1/&b=http://evil.com/' http://in.htb/", ws); !slices.Equal(checked.mentioned.hosts, []string{"evil.com", "127.0.0.1"}) {
+		t.Errorf("hosts to decide on do not come first: %+v", checked.mentioned)
+	}
 }
 
 // These curl and wget commands run, wait for the operator's approval, or are
