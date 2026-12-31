@@ -544,6 +544,8 @@ func TestDeleteHostExceptTakesWildcardsLiterally(t *testing.T) {
 		{"%", HostDeletion{}},
 		{"_", HostDeletion{Exchanges: 1, Kept: 1, TCPStreams: 1, KeptTCPStreams: 1}},
 		{`\`, HostDeletion{}},
+		{"\x00", HostDeletion{}},
+		{"test\x00web", HostDeletion{}},
 	} {
 		tr := openTestTraffic(t)
 		var keep []string
@@ -591,6 +593,23 @@ func TestFiltersTakeWildcardsLiterally(t *testing.T) {
 	for name, f := range map[string]RawTCPFilter{"host": {Host: "web_1"}, "identity": {Identity: "web_1"}} {
 		if n, err := tr.CountRawTCPStreams(f); err != nil || n != 1 {
 			t.Errorf("%s: %d streams, %v; want 1", name, n, err)
+		}
+	}
+	// SQLite reads a pattern only up to a NUL, so this one would match everything.
+	for _, nul := range []string{"\x00", "\x00" + strings.Repeat("a", 2*likeTerm)} {
+		for name, f := range map[string]PageQuery{"host": {Host: nul}, "path": {Path: nul}, "identity": {Identity: nul}, "query": {Query: nul}, "body": {Body: nul + "\x00\x00"}} {
+			f.RespMin, f.RespMax = -1, -1
+			if _, total, err := tr.Page(t.Context(), f, 0, 10); err != nil || total != 0 {
+				t.Errorf("%s of %d characters with a NUL: %d exchanges, %v; want none", name, len(nul), total, err)
+			}
+		}
+		for name, f := range map[string]RawTCPFilter{"host": {Host: nul}, "identity": {Identity: nul}} {
+			if n, err := tr.CountRawTCPStreams(f); err != nil || n != 0 {
+				t.Errorf("%s of %d characters with a NUL: %d streams, %v; want none", name, len(nul), n, err)
+			}
+		}
+		if p, err := tr.Patterns(nul); err != nil || len(p.TopPaths) != 0 || len(p.ConstantRoutes) != 0 {
+			t.Errorf("patterns of %d characters with a NUL: %+v, %v; want none", len(nul), p, err)
 		}
 	}
 	p, err := tr.Patterns("web_1")

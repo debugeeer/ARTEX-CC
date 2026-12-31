@@ -423,8 +423,12 @@ func longLike(term string) bool { return utf8.RuneCountInString(term) > likeTerm
 
 var escapeLike = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`)
 
-// containsPattern is the pattern with which `LIKE ? ESCAPE '\'` finds term.
-func containsPattern(term string) string { return "%" + escapeLike.Replace(term) + "%" }
+// containsPattern is the pattern with which `LIKE ? ESCAPE '\'` finds term. It
+// is NULL, which matches nothing, for a term with a NUL character, since LIKE
+// would read the pattern only up to there.
+func containsPattern(term string) sql.NullString {
+	return sql.NullString{String: "%" + escapeLike.Replace(term) + "%", Valid: !strings.Contains(term, "\x00")}
+}
 
 // likeFilter is the condition that any of columns contains term, in time
 // proportional to the text searched however long term is. The condition holds
@@ -432,9 +436,9 @@ func containsPattern(term string) string { return "%" + escapeLike.Replace(term)
 func likeFilter(ctx context.Context, term string, columns ...string) (cond string, args []any) {
 	pattern := containsPattern(term)
 	var id int64
-	if longLike(term) {
+	if pattern.Valid && longLike(term) {
 		id = likeID.Add(1)
-		likePatterns.Store(id, newLikePattern(pattern))
+		likePatterns.Store(id, newLikePattern(pattern.String))
 		context.AfterFunc(ctx, func() { likePatterns.Delete(id) })
 	}
 	var conds []string

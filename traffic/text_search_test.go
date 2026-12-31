@@ -100,7 +100,7 @@ func TestLikeMatchesSQLite(t *testing.T) {
 		case 1:
 			pattern = "%" + strings.ToUpper(text[r.IntN(len(text)+1):]) + "%"
 		case 2:
-			pattern = containsPattern(text[r.IntN(len(text)+1):])
+			pattern = containsPattern(text[r.IntN(len(text)+1):]).String
 		}
 		var want bool
 		if err := tr.db.QueryRow(`SELECT ? LIKE ? ESCAPE '\'`, text, pattern).Scan(&want); err != nil {
