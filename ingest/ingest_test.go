@@ -111,6 +111,25 @@ Host: 10.10.10.6 ()	Ports: 8080/open/tcp//http-proxy///`
 	}
 }
 
+func TestParseNmapGreppableSkipsAnAddressThatIsNotAnIP(t *testing.T) {
+	t.Parallel()
+	data := `Host: 1 ()	Ports: 80/open/tcp//http///Ignored State: closed (999)
+Host: 10.10.10.6 ()	Ports: 8080/open/tcp//http-proxy///`
+
+	r, err := ParseNmap(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.InvalidHosts != 1 {
+		t.Errorf("expected 1 invalid host, got %d", r.InvalidHosts)
+	}
+	for _, a := range r.Assets {
+		if a.IP == "1" || strings.HasPrefix(a.URL, "http://1:") {
+			t.Errorf("imported an address that is not an IP: %+v", a)
+		}
+	}
+}
+
 func TestParseNmapGreppableEmpty(t *testing.T) {
 	t.Parallel()
 	_, err := ParseNmap("# Nmap scan report\n# No hosts found")
@@ -852,6 +871,134 @@ func TestParseMasscanXML(t *testing.T) {
 	}
 	if !hasProxy {
 		t.Error("missing HTTP proxy service on port 8080")
+	}
+}
+
+// A damaged or cut file leaves text in the address field; a host whose address
+// is not an IP is skipped and counted, not imported as an asset named "1".
+func TestParseMasscanXMLSkipsAnAddressThatIsNotAnIP(t *testing.T) {
+	t.Parallel()
+	data := `<?xml version="1.0"?>
+<nmaprun scanner="masscan">
+  <host>
+    <address addr="1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="80"><state state="open"/><service name="http"/></port>
+    </ports>
+  </host>
+  <host>
+    <address addr="10.0.0.2" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port>
+    </ports>
+  </host>
+</nmaprun>`
+
+	results, err := ParseMasscanXML(strings.NewReader(data))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	r := results[0]
+	if r.InvalidHosts != 1 {
+		t.Errorf("expected 1 invalid host, got %d", r.InvalidHosts)
+	}
+	for _, a := range r.Assets {
+		if a.IP == "1" {
+			t.Error("imported an asset whose address is not an IP")
+		}
+		if a.Type == "service" && strings.Contains(a.URL, "//1:") {
+			t.Errorf("imported a service of an address that is not an IP: %s", a.URL)
+		}
+	}
+}
+
+func TestParseMasscanJSONSkipsAnAddressThatIsNotAnIP(t *testing.T) {
+	t.Parallel()
+	data := `[
+{"ip": "1", "ports": [{"port": 80, "proto": "tcp", "status": "open", "service": {"name": "http"}}]},
+{"ip": "10.0.0.2", "ports": [{"port": 22, "proto": "tcp", "status": "open", "service": {"name": "ssh"}}]}
+]`
+
+	results, err := ParseMasscanJSON(strings.NewReader(data))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	r := results[0]
+	if r.InvalidHosts != 1 {
+		t.Errorf("expected 1 invalid host, got %d", r.InvalidHosts)
+	}
+	for _, a := range r.Assets {
+		if a.IP == "1" {
+			t.Error("imported an asset whose address is not an IP")
+		}
+	}
+}
+
+// A file whose hosts are all unusable is not an empty scan: the import has to
+// report the skipped hosts instead of "no hosts found".
+func TestAnImportOfOnlyBadAddressesIsNotAnEmptyScan(t *testing.T) {
+	t.Parallel()
+
+	greppable := "Host: 1 ()\tPorts: 80/open/tcp//http///\nHost: 2 ()\tPorts: 22/open/tcp//ssh///"
+	r, err := ParseNmap("\n" + greppable)
+	if err != nil {
+		t.Fatalf("nmap greppable: unexpected error: %v", err)
+	}
+	if r.InvalidHosts != 2 || len(r.Assets) != 0 {
+		t.Errorf("nmap greppable: invalidHosts=%d assets=%d, want 2 and 0", r.InvalidHosts, len(r.Assets))
+	}
+
+	xml := `<?xml version="1.0"?>
+<nmaprun scanner="masscan">
+  <host><address addr="1" addrtype="ipv4"/><ports><port protocol="tcp" portid="80"><state state="open"/></port></ports></host>
+  <host><address addr="2" addrtype="ipv4"/><ports><port protocol="tcp" portid="22"><state state="open"/></port></ports></host>
+</nmaprun>`
+	results, err := ParseMasscanXML(strings.NewReader(xml))
+	if err != nil {
+		t.Fatalf("masscan xml: unexpected error: %v", err)
+	}
+	if results[0].InvalidHosts != 2 || len(results[0].Assets) != 0 {
+		t.Errorf("masscan xml: invalidHosts=%d assets=%d, want 2 and 0", results[0].InvalidHosts, len(results[0].Assets))
+	}
+
+	jsonData := `[
+{"ip": "1", "ports": [{"port": 80, "proto": "tcp", "status": "open", "service": {"name": "http"}}]},
+{"ip": "2", "ports": [{"port": 22, "proto": "tcp", "status": "open", "service": {"name": "ssh"}}]}
+]`
+	jsonResults, err := ParseMasscanJSON(strings.NewReader(jsonData))
+	if err != nil {
+		t.Fatalf("masscan json: unexpected error: %v", err)
+	}
+	if jsonResults[0].InvalidHosts != 2 || len(jsonResults[0].Assets) != 0 {
+		t.Errorf("masscan json: invalidHosts=%d assets=%d, want 2 and 0", jsonResults[0].InvalidHosts, len(jsonResults[0].Assets))
+	}
+}
+
+// masscan writes one record per port and nmap greppable can repeat a host;
+// a bad address is one skipped host, however many lines carry it.
+func TestABadAddressCountsOnce(t *testing.T) {
+	t.Parallel()
+
+	jsonData := `[
+{"ip": "1", "ports": [{"port": 80, "proto": "tcp", "status": "open"}]},
+{"ip": "1", "ports": [{"port": 443, "proto": "tcp", "status": "open"}]},
+{"ip": "1", "ports": [{"port": 22, "proto": "tcp", "status": "open"}]}
+]`
+	results, err := ParseMasscanJSON(strings.NewReader(jsonData))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if results[0].InvalidHosts != 1 {
+		t.Errorf("masscan json: invalidHosts=%d, want 1", results[0].InvalidHosts)
+	}
+
+	greppable := "Host: 1 ()\tStatus: Up\nHost: 1 ()\tPorts: 80/open/tcp//http///"
+	r, err := ParseNmap(greppable)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if r.InvalidHosts != 1 {
+		t.Errorf("nmap greppable: invalidHosts=%d, want 1", r.InvalidHosts)
 	}
 }
 
