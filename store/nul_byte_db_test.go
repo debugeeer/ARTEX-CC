@@ -99,11 +99,11 @@ func TestBindFactMatchesNULByte(t *testing.T) {
 	}
 	t.Cleanup(func() { tr.Close() })
 	if _, err := tr.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
-		VALUES('ex-1',1,'t','GET','/','http://t/',200,'text/plain',0,32,'')`); err != nil {
+		VALUES('ex-1',1,'t','GET','/','http://t/',200,'text/plain',0,64,'')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tr.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,resp_head,resp_body) VALUES('ex-1',?,?,?)`,
-		"GET / HTTP/1.1\r\nHost: t\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", []byte("opened passwd\x00.png\x00\x00\x00\x00 for you")); err != nil {
+		"GET / HTTP/1.1\r\nHost: t\r\n\r\n", "HTTP/1.1 200 OK\r\n\r\n", []byte("opened passwd\x00.png\x00\x00\x00\x00 for you \x00 admin users found")); err != nil {
 		t.Fatal(err)
 	}
 	reg := tools.NewRegistry()
@@ -132,6 +132,8 @@ func TestBindFactMatchesNULByte(t *testing.T) {
 	}
 	computed := capture(`expr 31415926 \* 27182818 | tr '\n' '\0'; expr 271828 \* 314159`)
 	echoed := capture(`printf 'the\0admin\0password\0is\0hunter2'`)
+	written := capture(`printf %s 'a\x00d\x00m\x00i\x00n\x00i\x00s\x00c\x00o\x00r\x00p\x00o\x00w\x00n\x00e\x00d'`)
+	joined := capture(`printf 'a\000d\000m\000i\000n\000i\000s\000c\000o\000r\000p\000l'`)
 
 	for _, c := range []struct {
 		name, tool, key, id, evidence, refused string
@@ -139,10 +141,16 @@ func TestBindFactMatchesNULByte(t *testing.T) {
 		{"exchange", "bind_fact_traffic", "traffic_id", "ex-1", "opened passwd\x00.png", ""},
 		{"exchange, visible form", "bind_fact_traffic", "traffic_id", "ex-1", `opened passwd\x00.png`, ""},
 		{"exchange without the byte", "bind_fact_traffic", "traffic_id", "ex-1", "opened passwd.png", "does not appear"},
+		{"starting in the visible form", "bind_fact_traffic", "traffic_id", "ex-1", "0 admin users found", "does not appear"},
+		{"ending in the visible form", "bind_fact_traffic", "traffic_id", "ex-1", `opened passwd\`, "does not appear"},
+		{"starting with the byte", "bind_fact_traffic", "traffic_id", "ex-1", "\x00 admin users found", ""},
+		{"few characters", "bind_fact_traffic", "traffic_id", "ex-1", "passwd\x00.png", "at least 12 characters"},
 		{"only NUL bytes", "bind_fact_traffic", "traffic_id", "ex-1", "\x00\x00\x00\x00", "at least 12 characters"},
 		{"capture", "bind_fact_evidence", "evidence_id", computed, "853973398759468\x0085397", ""},
 		{"echoed text", "bind_fact_evidence", "evidence_id", echoed, "the\x00admin\x00password\x00is\x00hunter2", "repeat text written into a command"},
-		{"few letters", "bind_fact_evidence", "evidence_id", computed, "8\x0085397", "at least 12 letters and digits"},
+		{"echoed visible form", "bind_fact_evidence", "evidence_id", written, "a\x00d\x00m\x00i\x00n\x00i\x00s\x00c\x00o\x00r\x00p\x00o\x00w\x00n\x00e\x00d", "repeat text written into a command"},
+		{"echoed letters", "bind_fact_evidence", "evidence_id", joined, "a\x00d\x00m\x00i\x00n\x00i\x00s\x00c\x00o\x00r\x00p\x00l", "repeat text written into a command"},
+		{"few letters", "bind_fact_evidence", "evidence_id", computed, "9468\x0085397", "at least 12 letters and digits"},
 	} {
 		fact, err := s.AddFact(ctx, expID, 0, map[string]any{"summary": "x", "evidence": c.evidence, "source": "tool_output"}, nil)
 		if err != nil {

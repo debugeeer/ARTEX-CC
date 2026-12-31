@@ -27,8 +27,23 @@ const minEvidenceQuote = 12
 const visibleNUL = `\x00`
 
 func normalizeQuote(s string) string {
-	s = strings.ReplaceAll(s, "\x00", visibleNUL)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
+}
+
+// findQuote reports whether text holds a fact's evidence. byNUL is set when it
+// does only with each \x00 in the evidence read as a NUL byte. The text is not
+// rewritten, so that no quote matches a part of \x00.
+func findQuote(text, evidence string) (found, byNUL bool) {
+	text, quote := normalizeQuote(text), normalizeQuote(evidence)
+	if strings.Contains(text, quote) {
+		return true, false
+	}
+	byNUL = strings.Contains(quote, visibleNUL) && strings.Contains(text, strings.ReplaceAll(quote, visibleNUL, "\x00"))
+	return byNUL, byNUL
+}
+
+func withoutNUL(evidence string) string {
+	return strings.ReplaceAll(normalizeQuote(evidence), visibleNUL, "")
 }
 
 // factVerified reports whether a fact may prove a goal: its evidence quote was
@@ -54,7 +69,9 @@ func factVerified(ctx context.Context, store Store, explorationID int64, fact *N
 				if h.Origin != OriginWebUI {
 					continue
 				}
-				if text, _ := h.Payload["text"].(string); strings.Contains(normalizeQuote(text), want) {
+				text, _ := h.Payload["text"].(string)
+				// \x00 is one character here too, so that no summary matches a part of it.
+				if strings.Contains(strings.ReplaceAll(normalizeQuote(text), visibleNUL, "\x00"), strings.ReplaceAll(want, visibleNUL, "\x00")) {
 					return true, "", nil
 				}
 			}
@@ -127,16 +144,20 @@ func makeBindFactTraffic(store Store, explorationID int64, exchangeText func(id 
 				return errResult("fact_id must be a fact node"), nil
 			}
 			evidence, _ := node.Payload["evidence"].(string)
-			quote := normalizeQuote(evidence)
-			if len(strings.ReplaceAll(quote, visibleNUL, "")) < minEvidenceQuote {
-				return errResult(fmt.Sprintf("fact %d needs an evidence line of at least %d characters quoted from the exchange; record a new fact with one", factID, minEvidenceQuote)), nil
+			tooShort := fmt.Sprintf("fact %d needs an evidence line of at least %d characters quoted from the exchange; record a new fact with one", factID, minEvidenceQuote)
+			if len(normalizeQuote(evidence)) < minEvidenceQuote {
+				return errResult(tooShort), nil
 			}
 			text, err := exchangeText(trafficID)
 			if err != nil {
 				return errResult(fmt.Sprintf("traffic %q: %s", trafficID, err.Error())), nil
 			}
-			if !strings.Contains(normalizeQuote(text), quote) {
+			found, byNUL := findQuote(text, evidence)
+			if !found {
 				return errResult(fmt.Sprintf("fact %d not verified: its evidence does not appear in exchange %s (bodies stored as blobs are not searched)", factID, trafficID)), nil
+			}
+			if byNUL && len(withoutNUL(evidence)) < minEvidenceQuote {
+				return errResult(tooShort), nil
 			}
 			merge, observed := verifiedFields(node, FactVerifiedTraffic, trafficID)
 			err = cite(trafficID, func() error {
