@@ -11,6 +11,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 - `ingest_scanner_output` stores the address that httpx reports in `host_ip` as the service's IP (#856). Since httpx 1.7.3 the `host` field holds the host name, and that was stored as the IP. Output of older versions still works, and a service with no address in the output is imported without an IP. Importing output that has the address again corrects services stored with a host name.
+- A plugin that passes its time limit or the 8 MiB stdout limit is now stopped together with the programs it started (#848). Only the plugin itself was killed, so a scanner run by a shell script kept going and the call returned when that ended, or never. During `--manifest` this delayed the start of `serve`. Stopping `serve` now also stops the plugins that are running.
+- `list_facts` returns the newest facts first and reports the total number of facts instead of the number returned, so facts past the first page were unreachable. It also accepts an `offset` to read later pages, and goal checks keep their existing order.
 
 ## [0.16.0] - 2026-12-30
 

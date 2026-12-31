@@ -1890,13 +1890,17 @@
   },
   {
    "name": "list_facts",
-   "description": "Page through the exploration facts/conclusions, newest first (compact: id+summary+state+origin+source). All parameters optional: limit (default 20, max 100). Returns {facts, total}.",
+   "description": "Page through the exploration facts/conclusions, newest first (compact: id+summary+state+origin+source). All parameters optional: limit (default 20, max 100), offset (number of newest facts to skip). Returns {facts, total}.",
    "read_only": true,
    "category": "graph",
    "schema": {
     "properties": {
      "limit": {
       "description": "number of entries to return, default 20, max 100",
+      "type": "integer"
+     },
+     "offset": {
+      "description": "number of newest facts to skip, default 0",
       "type": "integer"
      }
     },
