@@ -326,6 +326,13 @@ export default function ClaudeLoginCard({
   const docker = info?.mode === 'sidecar'
   const sshHost = remote ? (docker ? DOCKER_SSH : 'USER@ARTEX_HOST') : docker ? 'docker-host' : 'artex-host'
 
+  // The card shrinks to the progress panel, which can leave it above the window.
+  useEffect(() => {
+    const main = card.current?.closest('main')
+    if (!active || !main || !card.current) return
+    main.scrollTop += Math.min(0, card.current.getBoundingClientRect().top - main.getBoundingClientRect().top - 16)
+  }, [active])
+
   useEffect(() => {
     if (!prompt || !info || defaultLabel === undefined || prompted.current === prompt) return
     setLabel(l => l || defaultLabel)
@@ -367,6 +374,12 @@ export default function ClaudeLoginCard({
             onCancel={() => login.id && cancel.mutate(login.id)}
           />
         )}
+        {available && login?.state === 'failed' && (
+          <p className="text-sm text-destructive">Sign-in for {login.label} failed: {login.error}</p>
+        )}
+        {available && login?.state === 'canceled' && (
+          <p className="text-sm text-muted-foreground">Sign-in for {login.label} was canceled.</p>
+        )}
         {available && !active && remote && (docker ? <RemoteDocker /> : <RemoteNative dataDir={dataDir} />)}
         {available && !active && (
           <form
@@ -383,8 +396,6 @@ export default function ClaudeLoginCard({
               start.mutate()
             }}
           >
-            {login?.state === 'failed' && <p className="text-sm text-destructive">Sign-in for {login.label} failed: {login.error}</p>}
-            {login?.state === 'canceled' && <p className="text-sm text-muted-foreground">Sign-in for {login.label} was canceled.</p>}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div className="space-y-1.5">
                 <Label htmlFor="login-label">Label</Label>

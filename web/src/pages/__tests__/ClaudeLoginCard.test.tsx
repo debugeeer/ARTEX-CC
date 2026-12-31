@@ -46,7 +46,9 @@ function renderCard() {
   const invalidate = vi.spyOn(client, 'invalidateQueries')
   render(
     <QueryClientProvider client={client}>
-      <ClaudeLoginCard dataDir="/srv/pentest" />
+      <main>
+        <ClaudeLoginCard dataDir="/srv/pentest" />
+      </main>
     </QueryClientProvider>,
   )
   return { invalidate }
@@ -180,6 +182,36 @@ describe('ClaudeLoginCard', () => {
     renderCard()
     expect(await screen.findByText(`ssh -L 54547:127.0.0.1:54547 ${host}`)).toBeInTheDocument()
     expect(screen.queryByText(allPorts)).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['back to its start when that is above the page', -300, 136],
+    ['not at all when its start is in view', 200, 500],
+  ])('a started sign-in scrolls the card %s', async (_, top, scrolled) => {
+    openAt('artex.example.com')
+    stubLogin({ mode: 'local', login: {} })
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    renderCard()
+    await userEvent.type(await screen.findByLabelText('Label'), 'Work')
+    const main = screen.getByRole('main')
+    main.scrollTop = 500
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      return { top: this === main ? 48 : top } as DOMRect
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await screen.findByRole('button', { name: 'Cancel' })
+    expect(main.scrollTop).toBe(scrolled)
+  })
+
+  it.each([
+    [{ id: 'l1', state: 'failed', label: 'Team', error: 'timed out' }, 'Sign-in for Team failed: timed out'],
+    [{ id: 'l1', state: 'canceled', label: 'Team' }, 'Sign-in for Team was canceled.'],
+  ] as [ClaudeLoginStatus, string][])('reports a sign-in that ended above the commands for another computer', async (login, text) => {
+    openAt('artex.example.com')
+    stubLogin({ mode: 'sidecar', login })
+    renderCard()
+    const result = await screen.findByText(text)
+    expect(result.compareDocumentPosition(screen.getByText(allPorts)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it.each([
