@@ -83,8 +83,18 @@ func TestReadWebPassword(t *testing.T) {
 	}
 }
 
-func TestReadWebPasswordFile(t *testing.T) {
+// privateDir is t.TempDir without the group's write access some umasks leave.
+func privateDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestReadWebPasswordFile(t *testing.T) {
+	dir := privateDir(t)
 	write := func(name, content string, mode os.FileMode) string {
 		t.Helper()
 		path := filepath.Join(dir, name)
@@ -137,6 +147,101 @@ func TestReadWebPasswordFile(t *testing.T) {
 		ec := tools.ExecConfig{Drop: true, UID: max(1, os.Geteuid()-5), GID: 1}
 		if _, err := ReadWebPasswordFile(good, ec); err == nil || !strings.Contains(err.Error(), "agents' commands can run as") {
 			t.Errorf("a file of an executor id: %v", err)
+		}
+	}
+}
+
+func TestPrivatePath(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no such permissions")
+	}
+	dir, err := filepath.EvalSymlinks(privateDir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mkdir := func(name string, mode os.FileMode) {
+		t.Helper()
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(dir, name), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := func(target, name string) {
+		t.Helper()
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mkdir("good", 0o755)
+	mkdir("good/..2026", 0o755)
+	mkdir("group", 0o775)
+	mkdir("world", 0o757)
+	mkdir("world/inner", 0o700)
+	mkdir("sticky", 0o777|os.ModeSticky)
+	mkdir("sticky/inner", 0o700)
+	for _, f := range []string{"good/..2026/pw", "group/pw", "world/pw", "world/inner/pw", "sticky/pw", "sticky/inner/pw"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("correct horse\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link("..2026", "good/..data")
+	link("..data/pw", "good/pw")
+	link(filepath.Join(dir, "good", "pw"), "absolute")
+	link("good/..data/../pw", "dots")
+	link("../good/pw", "world/link")
+	link("../good/pw", "sticky/link")
+	link("world/link", "through-world")
+	link("sticky/link", "through-sticky")
+	link("world/pw", "into-world")
+	link("world/inner", "inner")
+	link("loop", "loop")
+	t.Chdir(dir)
+	for path, want := range map[string]string{
+		"good/pw":          "",
+		"./good//./pw":     "",
+		"absolute":         "",
+		"dots":             "",
+		"good/../good/pw":  "",
+		"sticky/inner/pw":  "",
+		"group/pw":         "chmod go-w",
+		"world/pw":         "chmod go-w",
+		"world/inner/pw":   "chmod go-w",
+		"world/link":       "chmod go-w",
+		"world/../good/pw": "chmod go-w",
+		"through-world":    "chmod go-w",
+		"into-world":       "chmod go-w",
+		"inner/pw":         "chmod go-w",
+		"sticky/pw":        "a directory of its own",
+		"sticky/link":      "a directory of its own",
+		"through-sticky":   "a directory of its own",
+		"loop":             "too many symbolic links",
+		"good/pw/more":     "not a directory",
+		"good/missing":     "no such file",
+		"good":             "not a regular file",
+	} {
+		for _, p := range []string{path, dir + "/" + path} {
+			_, err := ReadWebPasswordFile(p, tools.ExecConfig{})
+			if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+				t.Errorf("%s: %v, want %q", p, err, want)
+			}
+		}
+	}
+}
+
+func TestReadWebPasswordFileAsksTheKernel(t *testing.T) {
+	path := filepath.Join(privateDir(t), "pw")
+	if err := os.WriteFile(path, []byte("correct horse\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	real := executorCanOpen
+	t.Cleanup(func() { executorCanOpen = real })
+	ec := tools.ExecConfig{Drop: true, UID: 1<<31 - 1 - execIDRange, GID: 1}
+	for _, open := range []bool{false, true} {
+		executorCanOpen = func(string, tools.ExecConfig) bool { return open }
+		if _, err := ReadWebPasswordFile(path, ec); (err != nil) != open {
+			t.Errorf("an executor can open it: %v, error %v", open, err)
 		}
 	}
 }

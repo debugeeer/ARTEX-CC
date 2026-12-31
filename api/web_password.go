@@ -61,9 +61,14 @@ func ReadWebPassword(r io.Reader) (WebPassword, error) {
 }
 
 // ReadWebPasswordFile reads the web UI password from path, and refuses a file
-// that agents' commands, which ec describes, could read or replace.
+// that agents' commands, which ec describes, or other users could read, change
+// or replace.
 func ReadWebPasswordFile(path string, ec tools.ExecConfig) (WebPassword, error) {
-	info, err := os.Stat(path)
+	real, err := privatePath(path, ec)
+	if err != nil {
+		return WebPassword{}, err
+	}
+	info, err := os.Stat(real)
 	if err != nil {
 		return WebPassword{}, err
 	}
@@ -71,7 +76,7 @@ func ReadWebPasswordFile(path string, ec tools.ExecConfig) (WebPassword, error) 
 	if !info.Mode().IsRegular() {
 		return WebPassword{}, fmt.Errorf("%s is not a regular file", path)
 	}
-	f, err := os.Open(path) //nolint:gosec // path is the operator's ARTEX_WEB_PASSWORD_FILE
+	f, err := os.Open(real) //nolint:gosec // path is the operator's ARTEX_WEB_PASSWORD_FILE
 	if err != nil {
 		return WebPassword{}, err
 	}
@@ -79,7 +84,7 @@ func ReadWebPasswordFile(path string, ec tools.ExecConfig) (WebPassword, error) 
 	if info, err = f.Stat(); err != nil {
 		return WebPassword{}, err
 	}
-	if err := checkPrivateFile(path, info, ec); err != nil {
+	if err := checkPrivateFile(real, info, ec); err != nil {
 		return WebPassword{}, err
 	}
 	p, err := ReadWebPassword(f)
@@ -89,19 +94,127 @@ func ReadWebPasswordFile(path string, ec tools.ExecConfig) (WebPassword, error) 
 	return p, nil
 }
 
+const maxPathLinks = 40 // as many as Linux follows
+
+// privatePath returns path without symlinks, or an error when someone else
+// could change what a directory or link on the way names. It goes from the
+// root down and looks up each name only in directories that passed, so nobody
+// it guards against can change the result before the caller opens it.
+func privatePath(path string, ec tools.ExecConfig) (string, error) {
+	if runtime.GOOS == "windows" {
+		return path, nil
+	}
+	if !filepath.IsAbs(path) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return "", err
+		}
+		path = wd + "/" + path
+	}
+	dir, links := "/", 0
+	rest := strings.Split(path, "/")
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "", err
+	}
+	if err := checkPrivateDir(dir, info, ec); err != nil {
+		return "", err
+	}
+	for len(rest) > 0 {
+		name := rest[0]
+		rest = rest[1:]
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			dir = filepath.Dir(dir)
+			continue
+		}
+		entry := filepath.Join(dir, name)
+		if info, err = os.Lstat(entry); err != nil {
+			return "", err
+		}
+		if info.IsDir() {
+			if err := checkPrivateDir(entry, info, ec); err != nil {
+				return "", err
+			}
+			dir = entry
+			continue
+		}
+		if err := checkOwner(entry, info, ec); err != nil {
+			return "", err
+		}
+		// The sticky bit keeps others from replacing an entry, but while it is
+		// missing they can move or hard-link one of a trusted owner there. They
+		// can do neither with a directory. Kubernetes mounts secrets read-only
+		// in a directory with these permissions.
+		parent, err := os.Lstat(dir)
+		if err != nil {
+			return "", err
+		}
+		if parent.Mode().Perm()&0o022 != 0 && !readOnlyMount(dir) {
+			return "", fmt.Errorf("%s is directly in %s, where every user can create files: keep it in a directory of its own", entry, dir)
+		}
+		if info.Mode()&os.ModeSymlink == 0 {
+			if strings.Join(rest, "") != "" {
+				return "", fmt.Errorf("%s is not a directory", entry)
+			}
+			return entry, nil
+		}
+		if links++; links > maxPathLinks {
+			return "", fmt.Errorf("%s: too many symbolic links", path)
+		}
+		target, err := os.Readlink(entry)
+		if err != nil {
+			return "", err
+		}
+		if filepath.IsAbs(target) {
+			dir = "/"
+		}
+		rest = append(strings.Split(target, "/"), rest...)
+	}
+	return dir, nil
+}
+
+func checkPrivateDir(dir string, info os.FileInfo, ec tools.ExecConfig) error {
+	if perm := info.Mode().Perm(); perm&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return fmt.Errorf("the directory %s has mode %04o, so other users, such as those agents' commands run as, may replace the password file: run chmod go-w on it", dir, perm)
+	}
+	return checkOwner(dir, info, ec)
+}
+
+// checkOwner refuses what belongs to an executor or, for a server that is not
+// root, to another ordinary user: an owner can always change the mode.
+func checkOwner(path string, info os.FileInfo, ec tools.ExecConfig) error {
+	owner, ok := fileOwner(info)
+	switch {
+	case !ok:
+	case ec.Drop && owner >= ec.UID && owner < ec.UID+execIDRange:
+		return fmt.Errorf("%s belongs to uid %d, which agents' commands can run as (%d to %d): change its owner or ARTEX_EXEC_UID", path, owner, ec.UID, ec.UID+execIDRange-1)
+	case os.Geteuid() != 0 && owner != 0 && owner != os.Geteuid():
+		return fmt.Errorf("%s belongs to uid %d, which is neither root nor the user serve runs as (uid %d): change its owner", path, owner, os.Geteuid())
+	}
+	return nil
+}
+
 func checkPrivateFile(path string, info os.FileInfo, ec tools.ExecConfig) error {
 	if perm := info.Mode().Perm(); runtime.GOOS != "windows" && perm&0o077 != 0 {
 		return fmt.Errorf("%s has mode %04o, so other users, such as those agents' commands run as, may read or change it: run chmod 600 on it", path, perm)
 	}
-	if !ec.Drop {
-		return nil
+	if err := checkOwner(path, info, ec); err != nil {
+		return err
 	}
-	if owner, ok := fileOwner(info); ok && owner >= ec.UID && owner < ec.UID+execIDRange {
-		return fmt.Errorf("%s belongs to uid %d, which agents' commands can run as (%d to %d): change its owner or ARTEX_EXEC_UID", path, owner, ec.UID, ec.UID+execIDRange-1)
+	if ec.Drop && executorCanOpen(path, ec) {
+		return fmt.Errorf("agents' commands can read %s in spite of its mode: keep it on a file system that enforces permissions", path)
 	}
-	// Some mounts, such as those of Docker Desktop, may grant more than the mode
-	// says. An id this process cannot take on cannot run a command either, such
-	// as one that rootless Docker does not map, so that error is not one here.
+	return nil
+}
+
+// executorCanOpen asks the kernel, since some mounts, such as those of Docker
+// Desktop, may grant more than the mode says. An id this process cannot take
+// on cannot run a command either, such as one that rootless Docker does not
+// map, so that is not an error.
+var executorCanOpen = func(path string, ec tools.ExecConfig) bool {
 	readable := false
 	_ = asExecutor(ec.UID, ec.GID, func() error {
 		f, err := os.Open(path) //nolint:gosec // path is the operator's ARTEX_WEB_PASSWORD_FILE
@@ -111,10 +224,7 @@ func checkPrivateFile(path string, info os.FileInfo, ec tools.ExecConfig) error 
 		}
 		return nil
 	})
-	if readable {
-		return fmt.Errorf("agents' commands can read %s in spite of its mode: keep it on a file system that enforces permissions", path)
-	}
-	return nil
+	return readable
 }
 
 // Hash returns the bcrypt hash of p.
