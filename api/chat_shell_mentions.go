@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/SREsAreHumanToo/ARTEX-CC/traffic"
 )
 
 // maxMentionText bounds the command mentions rewrites.
@@ -570,7 +572,7 @@ func replaceLocal(s, to string) string {
 func ownHost(host string) bool {
 	if a, ok := hostAddr(host); ok {
 		a = a.Unmap()
-		return a.IsLoopback() || a.IsLinkLocalUnicast()
+		return a.IsLoopback() || traffic.LinkLocalOrMetadata(a.WithZone(""))
 	}
 	return host == "localhost" || slices.Contains(metadataNames, host)
 }
