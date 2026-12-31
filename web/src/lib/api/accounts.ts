@@ -112,7 +112,12 @@ export interface ClaudeLoginInfo {
 export const claudeLoginKey = ['claude-login'] as const
 
 // The ports the claude-login service publishes for claude's callback.
-export const CALLBACK_PORTS = '54545-54554'
+const callbackPorts = Array.from({ length: 10 }, (_, i) => 54545 + i)
+export const CALLBACK_PORTS = `${callbackPorts[0]}-${callbackPorts[callbackPorts.length - 1]}`
+
+export function sshForward(host: string, ports = callbackPorts) {
+  return ['ssh', ...ports.map(p => `-L ${p}:127.0.0.1:${p}`), host].join(' ')
+}
 
 // Keep in step with claudeSignInHosts in api/claude_login.go.
 const SIGN_IN_HOSTS = ['claude.com', 'claude.ai', 'platform.claude.com', 'console.anthropic.com', 'claude.fedstart.com']

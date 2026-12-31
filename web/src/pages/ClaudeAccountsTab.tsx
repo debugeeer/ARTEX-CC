@@ -293,6 +293,7 @@ export default function ClaudeAccountsTab() {
       )}
 
       <ClaudeLoginCard
+        dataDir={dataDir}
         prompt={params.has('signin') ? location.key : undefined}
         defaultLabel={isLoading ? undefined : newAccountLabel(data?.accounts ?? [])}
         onSignedIn={accountAdded}
