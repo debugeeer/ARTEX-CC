@@ -59,6 +59,7 @@ func ValidCoverageOutcome(o string) bool {
 }
 
 func normalizeCoverageField(s string) string {
+	s = visibleNUL(s)
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || r == ' ' || r == ' ' {
 			return ' '

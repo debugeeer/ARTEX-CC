@@ -165,7 +165,7 @@ func addNodeTx(ctx context.Context, tx *sql.Tx, explorationID int64, kind string
 	if err := tx.QueryRowContext(ctx,
 		`INSERT INTO exploration_nodes(exploration_id, kind, payload, priority, state, origin)
 		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		explorationID, kind, string(raw), priority, state, origin,
+		explorationID, kind, string(jsonbVisibleNUL(raw)), priority, state, origin,
 	).Scan(&id); err != nil {
 		return 0, err
 	}
@@ -385,7 +385,7 @@ func (s *Store) UpdateNodeFields(ctx context.Context, explorationID, nodeID int6
 		if err != nil {
 			return err
 		}
-		args = append(args, string(merge))
+		args = append(args, string(jsonbVisibleNUL(merge)))
 		expr := fmt.Sprintf("payload || $%d::jsonb", len(args))
 		if len(removed) > 0 {
 			args = append(args, removed)
@@ -925,7 +925,14 @@ func utf8Clean(s string) string {
 	return strings.ToValidUTF8(s, "�")
 }
 
-func jsonbClean(b []byte) []byte {
+// visibleNUL writes each NUL byte of text to store as \x00, since PostgreSQL
+// refuses it and it can be the evidence itself, and replaces invalid UTF-8.
+func visibleNUL(s string) string {
+	return strings.ToValidUTF8(strings.ReplaceAll(s, "\x00", `\x00`), "\uFFFD")
+}
+
+// jsonbVisibleNUL is visibleNUL for encoded JSON.
+func jsonbVisibleNUL(b []byte) []byte {
 	if !bytes.Contains(b, []byte(`\u0000`)) {
 		return b
 	}
@@ -934,6 +941,7 @@ func jsonbClean(b []byte) []byte {
 	for i := 0; i < len(b); i++ {
 		if b[i] == '\\' && bs%2 == 0 && i+5 < len(b) &&
 			b[i+1] == 'u' && b[i+2] == '0' && b[i+3] == '0' && b[i+4] == '0' && b[i+5] == '0' {
+			out = append(out, `\\x00`...)
 			i += 5
 			bs = 0
 			continue
@@ -1016,6 +1024,7 @@ func (s *Store) AddGoals(ctx context.Context, explorationID int64, goals []tools
 	}
 
 	for _, g := range goals {
+		g.Text, g.VulnClass = visibleNUL(g.Text), visibleNUL(g.VulnClass)
 		key := tools.NormalizeGoalText(g.Text)
 		if id, dup := seen[key]; dup {
 			res.Skipped = append(res.Skipped, tools.SkippedGoal{Text: g.Text, Reason: tools.GoalSkipDuplicate, ExistingID: id})
@@ -1149,6 +1158,7 @@ items:
 				continue items
 			}
 		}
+		it.Summary = visibleNUL(it.Summary)
 		key := tools.IntentKey(it.Summary, it.AssetIDs)
 		if e, dup := seen[key]; dup {
 			res.Skipped = append(res.Skipped, tools.SkippedIntent{Index: i, Summary: it.Summary, ExistingID: e.ref.ID, State: e.state})

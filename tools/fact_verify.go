@@ -23,7 +23,11 @@ const FactVerifiedEvidence = "verified_evidence_id"
 // accepts, so a fragment such as "200" or "admin" cannot match by chance.
 const minEvidenceQuote = 12
 
+// visibleNUL is how the store writes a NUL byte, which PostgreSQL refuses.
+const visibleNUL = `\x00`
+
 func normalizeQuote(s string) string {
+	s = strings.ReplaceAll(s, "\x00", visibleNUL)
 	return strings.ToLower(strings.Join(strings.Fields(s), " "))
 }
 
@@ -124,7 +128,7 @@ func makeBindFactTraffic(store Store, explorationID int64, exchangeText func(id 
 			}
 			evidence, _ := node.Payload["evidence"].(string)
 			quote := normalizeQuote(evidence)
-			if len(quote) < minEvidenceQuote {
+			if len(strings.ReplaceAll(quote, visibleNUL, "")) < minEvidenceQuote {
 				return errResult(fmt.Sprintf("fact %d needs an evidence line of at least %d characters quoted from the exchange; record a new fact with one", factID, minEvidenceQuote)), nil
 			}
 			text, err := exchangeText(trafficID)

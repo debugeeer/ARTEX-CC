@@ -316,7 +316,9 @@ func makeBindFactEvidence(es *evidence.Store, store Store, taskID, explorationID
 				return errResult("fact_id must be a fact node"), nil
 			}
 			quote, _ := node.Payload["evidence"].(string)
-			if len([]rune(squash(quote))) < minEvidenceAlnum {
+			// The letters and digits of \x00 stand for a NUL byte, not for text.
+			text := strings.ReplaceAll(quote, visibleNUL, "")
+			if len([]rune(squash(text))) < minEvidenceAlnum {
 				return errResult(fmt.Sprintf("fact %d needs an evidence line of at least %d letters and digits quoted from the command's output; record a new fact with one", factID, minEvidenceAlnum)), nil
 			}
 			capture, err := store.CommandCapture(ctx, taskID, evidenceID)
@@ -333,7 +335,7 @@ func makeBindFactEvidence(es *evidence.Store, store Store, taskID, explorationID
 			if !strings.Contains(normalizeQuote(stripANSI(output)), normalizeQuote(quote)) {
 				return errResult(fmt.Sprintf("fact %d not verified: its evidence does not appear in the output of evidence %s", factID, evidenceID)), nil
 			}
-			cover := newEchoCover(quote)
+			cover := newEchoCover(text)
 			if err := store.EachCaptureInput(ctx, capture.FinishedAt, cover.scan); err != nil {
 				return errResult("bind_fact_evidence failed: " + err.Error()), nil
 			}
