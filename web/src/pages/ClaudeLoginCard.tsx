@@ -4,6 +4,7 @@ import { ExternalLink, LogIn } from 'lucide-react'
 import { toast } from 'sonner'
 import {
   CALLBACK_PORTS,
+  DOCKER_TERMINAL_SIGN_IN,
   cancelClaudeLogin,
   claudeAccountsKey,
   claudeLoginKey,
@@ -86,9 +87,7 @@ function DockerTerminal() {
         <Code>docker-compose.yml</Code> (<Code>podman compose exec</Code> under Podman). Open the address it prints in any
         browser, approve, and paste the code back into the terminal.
       </p>
-      <Command label="Copy the terminal command">
-        docker compose exec -it artex artex-cc claude-account add "Work" --data /app/data
-      </Command>
+      <Command label="Copy the terminal command">{DOCKER_TERMINAL_SIGN_IN}</Command>
       <p className="text-xs text-muted-foreground">
         In the Docker image, signing in with a pasted code failed with Claude Code 2.1.333 and 2.1.337 (
         <a href={`${SOURCE_URL}/issues/618`} target="_blank" rel="noopener noreferrer" className="text-primary underline">

@@ -121,6 +121,8 @@ export function sshForward(host: string, ports = callbackPorts) {
   return ['ssh', ...ports.map(p => `-L ${p}:127.0.0.1:${p}`), host].join(' ')
 }
 
+export const DOCKER_TERMINAL_SIGN_IN = 'docker compose exec -it artex artex-cc claude-account add "Work" --data /app/data'
+
 // The terminal sign-in of a native install. dataDir is absolute; cmd does not
 // know single quotes, so a Windows path gets double ones.
 export function terminalSignIn(dataDir: string) {

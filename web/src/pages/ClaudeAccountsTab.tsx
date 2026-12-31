@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, LogIn, RefreshCw, Server, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import {
+  DOCKER_TERMINAL_SIGN_IN,
   HOST_ACCOUNT,
   accountState,
   accountStatus,
@@ -325,6 +326,10 @@ export default function ClaudeAccountsTab() {
           </div>
           <div className="space-y-1.5">
             <Label>In Docker</Label>
+            <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">{DOCKER_TERMINAL_SIGN_IN}</pre>
+          </div>
+          <div className="space-y-1.5">
+            <Label>In Docker, without pasting a code</Label>
             <pre className="overflow-x-auto rounded-md bg-muted p-3 font-mono text-xs">
               docker compose exec -it claude-login artex-cc claude-account add "Work" --callback-relay --data /app/data
             </pre>
@@ -332,8 +337,9 @@ export default function ClaudeAccountsTab() {
           <p className="text-xs text-muted-foreground">
             Add <code className="font-mono">--console</code> for an Anthropic Console account,{' '}
             <code className="font-mono">--sso</code> for SSO, or <code className="font-mono">--email you@example.com</code>{' '}
-            to fill in the login page. In Docker this needs the claude-login service (<code className="font-mono">COMPOSE_PROFILES=login</code>);
-            open the address it prints in a browser on the Docker host. Under Podman, use <code className="font-mono">podman compose exec</code>.
+            to fill in the login page. The first two commands take the code from any browser that opens the address they
+            print. The last one needs the claude-login service (<code className="font-mono">COMPOSE_PROFILES=login</code>) and
+            a browser on the Docker host. Under Podman, use <code className="font-mono">podman compose exec</code>.
           </p>
           <Button variant="outline" size="sm" disabled={isFetching} onClick={() => refetch()}>
             <RefreshCw className={isFetching ? 'animate-spin' : undefined} />

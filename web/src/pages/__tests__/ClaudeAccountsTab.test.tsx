@@ -101,6 +101,7 @@ describe('ClaudeAccountsTab', () => {
     expect(within(consoleRow).getByText('Key in plaintext')).toBeInTheDocument()
     expect(screen.getByText('Host login')).toBeInTheDocument()
     expect(await screen.findByText(/claude-account add "Work" --data \/srv\/pentest/)).toBeInTheDocument()
+    expect(screen.getByText('docker compose exec -it artex artex-cc claude-account add "Work" --data /app/data')).toBeInTheDocument()
     expect(screen.getByText(/docker compose exec -it claude-login artex-cc claude-account add "Work" --callback-relay/)).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Sign in' })).toBeInTheDocument()
   })
