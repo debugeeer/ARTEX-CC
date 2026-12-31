@@ -252,51 +252,56 @@ func (p WebPassword) matches(hash string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(p.plain)) == nil
 }
 
-// UsePasswordFile makes p, read from ARTEX_WEB_PASSWORD_FILE, the web UI
-// password in place of a setup token, and refuses password changes in the web
-// UI. When p is not the stored password, it replaces it and ends every session.
-func (a *API) UsePasswordFile(p WebPassword) (changed bool, err error) {
+// UsePasswordFile makes p, read from path, the web UI password in place of a
+// setup token, and refuses password changes in the web UI. It reports whether
+// p replaced another password, which ends every session.
+func (a *API) UsePasswordFile(p WebPassword, path string) (replaced bool, err error) {
 	defer a.lockAuth()()
 	a.passwordFile = true
-	if cfg, ok := a.loadAuth(); ok && p.matches(cfg.PasswordHash) {
-		return false, a.files.Delete(setupTokenFile)
+	cfg, ok := a.loadAuth()
+	if !ok || !p.matches(cfg.PasswordHash) {
+		hash, err := p.Hash()
+		if err != nil {
+			return false, err
+		}
+		replaced = ok
+		cfg = AuthConfig{PasswordHash: hash}
 	}
-	hash, err := p.Hash()
-	if err != nil {
-		return false, err
-	}
-	return true, replaceWebPassword(a.files, hash)
+	cfg.PasswordFile = path
+	return replaced, writeWebPassword(a.files, cfg)
 }
 
 // SetWebPassword replaces the web UI password in dataDir and ends every
-// session. A running serve follows at once.
-func SetWebPassword(dataDir string, p WebPassword) error {
-	if err := checkServeUser(dataDir); err != nil {
-		return err
+// session. A running serve follows at once. When serve last took the password
+// from a file, it returns the path, since the next start does so again.
+func SetWebPassword(dataDir string, p WebPassword) (passwordFile string, err error) {
+	if err := CheckServeUser(dataDir); err != nil {
+		return "", err
 	}
 	hash, err := p.Hash()
 	if err != nil {
-		return err
+		return "", err
 	}
-	files := NewFileStore(dataDir)
-	unlock, err := files.Lock(authLockFile)
+	a := &API{files: NewFileStore(dataDir)}
+	unlock, err := a.files.Lock(authLockFile)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer unlock()
-	return replaceWebPassword(files, hash)
+	old, _ := a.loadAuth()
+	return old.PasswordFile, writeWebPassword(a.files, AuthConfig{PasswordHash: hash, PasswordFile: old.PasswordFile})
 }
 
-func replaceWebPassword(files *FileStore, hash string) error {
-	if err := files.WriteJSON(authFile, AuthConfig{PasswordHash: hash}); err != nil {
+func writeWebPassword(files *FileStore, cfg AuthConfig) error {
+	if err := files.WriteJSON(authFile, cfg); err != nil {
 		return err
 	}
 	return files.Delete(setupTokenFile)
 }
 
-// checkServeUser refuses a directory serve never used, and one of another
+// CheckServeUser refuses a directory serve never used, and one of another
 // user, whose serve could not read the auth.json this process would write.
-func checkServeUser(dataDir string) error {
+func CheckServeUser(dataDir string) error {
 	for _, name := range []string{"mcp-config.json", ".artex.json"} {
 		info, err := os.Stat(filepath.Join(dataDir, name))
 		if errors.Is(err, os.ErrNotExist) {

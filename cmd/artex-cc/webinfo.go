@@ -103,7 +103,11 @@ func printWebInfo(w io.Writer, i webInfo) {
 	switch {
 	case i.PasswordFile != "":
 		fmt.Fprintf(w, "  Log in:       with the password in %s (%s)\n", i.PasswordFile, webPasswordFileEnv)
-		fmt.Fprintln(w, "  Change it:    in that file, then restart")
+		if i.Container != "" {
+			fmt.Fprintln(w, "  Change it:    in the file on the host that is mounted there, then restart the container")
+		} else {
+			fmt.Fprintln(w, "  Change it:    in that file, then restart serve")
+		}
 	case i.SetupToken != "":
 		fmt.Fprintf(w, "  First login:  %s/setup#token=%s\n", i.URL, i.SetupToken)
 		fmt.Fprintf(w, "  Setup token:  %s  (one time, then choose a password)\n", i.SetupToken)

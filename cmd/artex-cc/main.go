@@ -1046,13 +1046,14 @@ func cmdServe(args []string) {
 		}
 		restAPI = api.New(s, t, engCfg.TaskID, engCfg.ExplorationID, apiOpts...)
 		if passwordFile != "" {
-			changed, err := restAPI.UsePasswordFile(webPassword)
+			replaced, err := restAPI.UsePasswordFile(webPassword, passwordFile)
 			if err != nil {
 				slog.Error("setting the web UI password from its file failed", "err", err)
 				os.Exit(1)
 			}
-			if changed {
-				slog.Info("the web UI password was replaced with the one in "+webPasswordFileEnv+", which ends every session", "file", passwordFile)
+			slog.Info("the web UI password comes from "+webPasswordFileEnv, "file", passwordFile)
+			if replaced {
+				slog.Info("that password is new, so every web UI session has ended")
 			}
 		} else if setupToken, err = restAPI.IssueSetupToken(); err != nil {
 			slog.Error("generating setup token failed", "err", err)

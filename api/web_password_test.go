@@ -319,11 +319,11 @@ func TestReadWebPasswordFileAsRoot(t *testing.T) {
 
 func TestUsePasswordFile(t *testing.T) {
 	dir := t.TempDir()
-	start := func(content string, wantChanged bool) (*API, http.Handler) {
+	start := func(content string, wantReplaced bool) (*API, http.Handler) {
 		t.Helper()
 		a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
-		if changed, err := a.UsePasswordFile(parsePassword(t, content)); err != nil || changed != wantChanged {
-			t.Fatalf("changed = %v, %v, want %v", changed, err, wantChanged)
+		if replaced, err := a.UsePasswordFile(parsePassword(t, content), "/pw"); err != nil || replaced != wantReplaced {
+			t.Fatalf("replaced = %v, %v, want %v", replaced, err, wantReplaced)
 		}
 		if set, tok := LoginState(dir); !set || tok != "" {
 			t.Fatalf("LoginState = %v %q", set, tok)
@@ -338,7 +338,7 @@ func TestUsePasswordFile(t *testing.T) {
 	if err != nil || token == "" {
 		t.Fatal(token, err)
 	}
-	a, h := start("correct horse\n", true)
+	a, h := start("correct horse\n", false)
 	if w := authDo(h, "POST", "/api/auth/init", `{"password":"another one","setup_token":"`+token+`"}`); w.Code != http.StatusConflict {
 		t.Errorf("init with an earlier setup token: %d", w.Code)
 	}
@@ -359,7 +359,7 @@ func TestUsePasswordFile(t *testing.T) {
 		}
 	}
 
-	_, h = start("correct horse\n", true)
+	_, h = start("correct horse\n", false)
 	cookie = loginCookie(t, h, "correct horse")
 	_, h = start("correct horse", false)
 	if !live(h, cookie) {
@@ -402,7 +402,7 @@ func TestUsePasswordFileFailsWithoutStorage(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := New(nil, nil, 1, 1, WithDataDir(file), WithAuthRequired(true))
-	if _, err := a.UsePasswordFile(parsePassword(t, "correct horse")); err == nil {
+	if _, err := a.UsePasswordFile(parsePassword(t, "correct horse"), "/pw"); err == nil {
 		t.Error("no error where the password cannot be stored")
 	}
 }
@@ -410,7 +410,7 @@ func TestUsePasswordFileFailsWithoutStorage(t *testing.T) {
 func TestSetWebPassword(t *testing.T) {
 	dir := t.TempDir()
 	next := parsePassword(t, "battery staple")
-	if err := SetWebPassword(dir, next); err == nil || !strings.Contains(err.Error(), "holds no engagement") {
+	if _, err := SetWebPassword(dir, next); err == nil || !strings.Contains(err.Error(), "holds no engagement") {
 		t.Fatalf("a directory serve never used: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, authFile)); !errors.Is(err, os.ErrNotExist) {
@@ -426,7 +426,7 @@ func TestSetWebPassword(t *testing.T) {
 		t.Fatalf("init: %d", w.Code)
 	}
 	cookie := sessionFrom(t, w)
-	if err := SetWebPassword(dir, next); err != nil {
+	if _, err := SetWebPassword(dir, next); err != nil {
 		t.Fatal(err)
 	}
 	if w := authDo(h, "GET", authedPath, "", cookie); w.Code != http.StatusUnauthorized {
@@ -445,7 +445,7 @@ func TestSetWebPasswordBeforeSetupEndsTheToken(t *testing.T) {
 	}
 	a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
 	body := initBody(t, a, "someone else's")
-	if err := SetWebPassword(dir, parsePassword(t, "battery staple")); err != nil {
+	if _, err := SetWebPassword(dir, parsePassword(t, "battery staple")); err != nil {
 		t.Fatal(err)
 	}
 	if w := authDo(a.Handler(), "POST", "/api/auth/init", body); w.Code != http.StatusConflict {
@@ -453,6 +453,103 @@ func TestSetWebPasswordBeforeSetupEndsTheToken(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, setupTokenFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("setup token file: %v", err)
+	}
+}
+
+func TestSetWebPasswordNamesThePasswordFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".artex.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
+	if _, err := a.UsePasswordFile(parsePassword(t, "correct horse"), "/pw"); err != nil {
+		t.Fatal(err)
+	}
+	for _, next := range []string{"battery staple", "another staple"} {
+		if file, err := SetWebPassword(dir, parsePassword(t, next)); err != nil || file != "/pw" {
+			t.Errorf("while serve uses a file: %q, %v", file, err)
+		}
+	}
+	cookie := loginCookie(t, a.Handler(), "another staple")
+	plain := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
+	if tok, err := plain.IssueSetupToken(); err != nil || tok != "" {
+		t.Fatalf("token %q, %v", tok, err)
+	}
+	if w := authDo(plain.Handler(), "GET", authedPath, "", cookie); w.Code != http.StatusOK {
+		t.Errorf("a start without the file ended the session: %d", w.Code)
+	}
+	if file, err := SetWebPassword(dir, parsePassword(t, "battery staple")); err != nil || file != "" {
+		t.Errorf("after a start without the file: %q, %v", file, err)
+	}
+}
+
+func TestCheckServeUserRefusesAnotherUsersDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no uids")
+	}
+	dir := t.TempDir()
+	config := filepath.Join(dir, "mcp-config.json")
+	if os.Geteuid() == 0 {
+		if err := os.WriteFile(config, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chown(config, 1000, 1000); err != nil {
+			t.Fatal(err)
+		}
+	} else if err := os.Symlink("/", config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetWebPassword(dir, parsePassword(t, "battery staple")); err == nil || !strings.Contains(err.Error(), "as the user serve runs as") {
+		t.Errorf("= %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, authFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("auth.json was written: %v", err)
+	}
+}
+
+func TestLoginStateWritersTakeTheLock(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".artex.json"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := New(nil, nil, 1, 1, WithDataDir(dir), WithAuthRequired(true))
+	h := a.Handler()
+	next := parsePassword(t, testHash(t, "correct horse"))
+	if _, err := SetWebPassword(dir, next); err != nil {
+		t.Fatal(err)
+	}
+	cookie := loginCookie(t, h, "correct horse")
+	other := NewFileStore(dir)
+	for _, c := range []struct {
+		name string
+		run  func()
+	}{
+		{"login", func() { authDo(h, "POST", "/api/auth/login", `{"password":"correct horse"}`) }},
+		{"setup", func() { authDo(h, "POST", "/api/auth/init", `{"password":"correct horse"}`) }},
+		{"password change", func() {
+			authDo(h, "POST", "/api/auth/change-password", `{"current_password":"wrong horse","new_password":"battery staple"}`, cookie)
+		}},
+		{"logout", func() { authDo(h, "POST", "/api/auth/logout", "", cookie) }},
+		{"setup token", func() { _, _ = a.IssueSetupToken() }},
+		{"web-password", func() { _, _ = SetWebPassword(dir, next) }},
+		{"password file", func() { _, _ = a.UsePasswordFile(next, "/pw") }},
+	} {
+		unlock, err := other.Lock(authLockFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			c.run()
+		}()
+		select {
+		case <-done:
+			t.Errorf("%s did not wait for the lock", c.name)
+		case <-time.After(300 * time.Millisecond):
+		}
+		unlock()
+		<-done
 	}
 }
 
@@ -486,7 +583,7 @@ func TestRenewalWaitsForAPasswordReset(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	hash := testHash(t, "battery staple")
-	if err := replaceWebPassword(other, hash); err != nil {
+	if err := writeWebPassword(other, AuthConfig{PasswordHash: hash}); err != nil {
 		t.Fatal(err)
 	}
 	unlock()

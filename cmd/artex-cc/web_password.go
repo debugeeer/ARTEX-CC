@@ -32,6 +32,12 @@ func runWebPassword(args []string, getenv func(string) string, stdin io.Reader, 
 		fmt.Fprintf(stderr, "error: the web UI password comes from the file %s names: change that file and restart the server\n", webPasswordFileEnv)
 		return 1
 	}
+	if !*hashOnly {
+		if err := api.CheckServeUser(*dataDir); err != nil {
+			fmt.Fprintln(stderr, "error:", err)
+			return 1
+		}
+	}
 	password, err := readNewWebPassword(stdin, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
@@ -46,11 +52,15 @@ func runWebPassword(args []string, getenv func(string) string, stdin io.Reader, 
 		fmt.Fprintln(stdout, hash)
 		return 0
 	}
-	if err := api.SetWebPassword(*dataDir, password); err != nil {
+	passwordFile, err := api.SetWebPassword(*dataDir, password)
+	if err != nil {
 		fmt.Fprintln(stderr, "error:", err)
 		return 1
 	}
 	fmt.Fprintln(stdout, "The web UI password is set, and every web UI session has ended.")
+	if passwordFile != "" {
+		fmt.Fprintf(stderr, "warning: serve last took the password from %s. If %s is still set for it, the next start puts that one back: change the file as well.\n", passwordFile, webPasswordFileEnv)
+	}
 	return 0
 }
 

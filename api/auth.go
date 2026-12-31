@@ -31,7 +31,9 @@ const (
 type sessionHashKey struct{}
 
 type AuthConfig struct {
-	PasswordHash string        `json:"password_hash"`
+	PasswordHash string `json:"password_hash"`
+	// PasswordFile is where serve took the password from at its last start.
+	PasswordFile string        `json:"password_file,omitempty"`
 	Sessions     []authSession `json:"sessions,omitempty"`
 }
 
@@ -322,7 +324,13 @@ func (a *API) IssueSetupToken() (string, error) {
 		return "", nil
 	}
 	defer a.lockAuth()()
-	if _, ok := a.loadAuth(); ok || !a.authRequired {
+	if cfg, ok := a.loadAuth(); ok || !a.authRequired {
+		if ok && cfg.PasswordFile != "" {
+			cfg.PasswordFile = ""
+			if err := a.files.WriteJSON(authFile, cfg); err != nil {
+				return "", err
+			}
+		}
 		return "", a.files.Delete(setupTokenFile)
 	}
 	if tok := readSetupToken(a.files); tok != "" {
