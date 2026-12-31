@@ -54,7 +54,7 @@ Without `artex.audit_pruned.store`, an `artex.audit_pruned` record is about rota
 
 "Often present" lists the fields the schema does not require, even where every current emitter sets them: `artex.http`, `artex.tunnel` and `artex.tool_call` records always carry `artex.attribution.identity_trust` today, as do `artex.tcp` records.
 
-`artex.scope_mention`, new in `1.4`, is written when a chat command may run that sends text naming hosts outside the scope to a host in it, such as `curl -H 'X-Forwarded-For: 127.0.0.1'`. `artex.scope_mention.hosts` are the hosts named, and `.sent_to` the targets the command connects to. `.decision` is `allowed` when no approval was needed, or `approved` when you approved the call. The command itself is left out, since it may hold a secret. See [Hosts a command only mentions](/docs/web-ui/#hosts-a-command-only-mentions).
+`artex.scope_mention`, new in `1.4`, is written when a chat command may run that sends text naming hosts outside the scope to a host in it, such as `curl -H 'X-Forwarded-For: 127.0.0.1'`. `artex.scope_mention.hosts` are the hosts named that the scope check recognizes, which may not be all a server reads in the text, and `.sent_to` the targets the command connects to. `.decision` is `allowed` when no approval was needed, or `approved` when you approved the call. The command itself is left out, since it may hold a secret. See [Hosts a command only mentions](/docs/web-ui/#hosts-a-command-only-mentions).
 
 `artex.hook` (agent stream) is reserved by v1 and not emitted yet. The schema already types its fields, such as `artex.hook.decision`; its required fields are added with the event.
 
