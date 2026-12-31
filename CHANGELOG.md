@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - Importing nmap XML with `ingest_scanner_output` keeps the product, version, extra info and CPE names that `-sV` detects, in a new `software` field of the service asset. They were dropped, so a scan that found `Apache httpd 2.4.49 (Unix) PHP/7.4.33` recorded only that a web server was there. The field is replaced as a whole, so a version never stays behind when the product changes, and a scan that detects no software leaves it alone. `insert_assets` accepts it, and `list_assets` finds it with `software=`; match the parts separately, as in `software=Apache AND software=2.4.49`, since nmap calls that product `Apache httpd`. nmap's greppable output joins product, version and extra info into one string, so nothing is kept from it.
+- Responses with `Content-Encoding: zstd`, which browsers and many builds of `curl --compressed` ask for, are decoded like gzip, deflate and br: `body_contains` and the search on the Traffic page find their text, `traffic_get` shows it, and `bind_fact_traffic` can match a quote from it. A search does not find the text of zstd responses recorded before the upgrade. One that needs a window over 8 MiB, the most the encoding allows, stays compressed.
 
 ## [0.16.0] - 2026-12-30
 
