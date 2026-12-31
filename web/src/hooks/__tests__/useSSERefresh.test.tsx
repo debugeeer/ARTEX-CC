@@ -19,12 +19,12 @@ const { toast } = await import('sonner')
 const { useSSERefresh } = await import('../useSSERefresh')
 const { useUnreadFindings, clearUnread } = await import('../useUnreadFindings')
 
-function setup(path = '/') {
+function setup() {
   const client = new QueryClient()
   const spy = vi.spyOn(client, 'invalidateQueries')
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>
+      <MemoryRouter>{children}</MemoryRouter>
     </QueryClientProvider>
   )
   const hook = renderHook(
@@ -168,29 +168,5 @@ describe('useSSERefresh', () => {
     const { send, spy } = setup()
     send('something_else')
     expect(spy).not.toHaveBeenCalled()
-  })
-
-  it('announces a waiting approval until none is left', async () => {
-    const { client, send, invalidated, location } = setup('/findings')
-    send('approval_requested', { id: 'a1' })
-    expect(invalidated()).toContain('approvals')
-    const [title, options] = lastToast(toast.warning)
-    expect(title).toBe('A tool call is waiting for your approval')
-    expect(options).toMatchObject({ id: 'approvals', duration: Infinity })
-    act(() => options.action.onClick())
-    expect(location()).toBe('/intercept?tab=approvals')
-
-    act(() => void client.setQueryData(['approvals', 'count'], 1))
-    expect(toast.dismiss).not.toHaveBeenCalled()
-    send('approval_closed', { id: 'a1' })
-    expect(invalidated().filter(k => k === 'approvals')).toHaveLength(2)
-    act(() => void client.setQueryData(['approvals', 'count'], 0))
-    expect(toast.dismiss).toHaveBeenCalledWith('approvals')
-  })
-
-  it.each(['/chat', '/intercept'])('leaves a waiting approval to the page that shows it: %s', path => {
-    const { send } = setup(path)
-    send('approval_requested', { id: 'a1' })
-    expect(toast.warning).not.toHaveBeenCalled()
   })
 })

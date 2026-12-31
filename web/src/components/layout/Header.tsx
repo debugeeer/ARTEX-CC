@@ -3,9 +3,10 @@ import { Button } from '../ui/button'
 import { Separator } from '../ui/separator'
 import { Kbd } from '../ui/kbd'
 import { ConnectionStatus } from '../ConnectionStatus'
-import { useNavBadges } from '../../hooks/useNavBadges'
+import { badgeArrival, useNavBadges } from '../../hooks/useNavBadges'
 import { useUnreadFindings } from '../../hooks/useUnreadFindings'
 import { usePreferences, type ThemeMode } from '../../stores/preferences'
+import { cn } from '../../lib/utils'
 
 const nextTheme: Record<ThemeMode, ThemeMode> = { light: 'dark', dark: 'system', system: 'light' }
 const themeIcon = { light: Sun, dark: Moon, system: Monitor }
@@ -35,7 +36,9 @@ export function Header({ onToggleSidebar, onOpenPalette }: HeaderProps) {
         >
           <Menu className="size-4" />
           {(scope || intercept || unread > 0) && (
-            <span className="absolute top-2 right-2 size-2 rounded-full bg-destructive md:hidden" />
+            <span
+              className={cn('absolute top-2 right-2 size-2 rounded-full bg-destructive md:hidden', intercept?.arriving && badgeArrival)}
+            />
           )}
         </Button>
         <Separator orientation="vertical" className="mx-2 data-vertical:h-4 data-vertical:self-center" />

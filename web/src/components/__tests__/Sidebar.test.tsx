@@ -122,6 +122,26 @@ describe('Sidebar link names', () => {
   })
 })
 
+describe('Sidebar approval badge', () => {
+  it.each([false, true])('moves once when a call arrives, not on load: collapsed %s', async collapsed => {
+    collapse(collapsed)
+    getApprovalCount.mockResolvedValue(1)
+    const { client } = renderSidebar()
+    const link = await screen.findByRole('link', { name: 'Intercept, 1 awaiting approval' })
+    expect(link.querySelector('.animate-in')).toBeNull()
+
+    getApprovalCount.mockResolvedValue(2)
+    await act(() => client.refetchQueries({ queryKey: ['approvals', 'count'] }))
+    await waitFor(() => expect(link.querySelector('.animate-in')).not.toBeNull())
+    await waitFor(() => expect(link.querySelector('.animate-in')).toBeNull())
+
+    getApprovalCount.mockResolvedValue(1)
+    await act(() => client.refetchQueries({ queryKey: ['approvals', 'count'] }))
+    await waitFor(() => expect(link).toHaveAccessibleName('Intercept, 1 awaiting approval'))
+    expect(link.querySelector('.animate-in')).toBeNull()
+  })
+})
+
 describe('Sidebar collapsed badge dots', () => {
   it('replaces the count with an urgent dot when collapsed', async () => {
     collapse(true)
