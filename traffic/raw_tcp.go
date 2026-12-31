@@ -69,14 +69,14 @@ func (f RawTCPFilter) where() (string, []any) {
 				add("port = ?", port)
 			}
 		} else {
-			add("host LIKE ?", "%"+h+"%")
+			add(`host LIKE ? ESCAPE '\'`, containsPattern(h))
 		}
 	}
 	if f.Port > 0 {
 		add("port = ?", f.Port)
 	}
 	if id := strings.TrimSpace(f.Identity); id != "" {
-		add("identity LIKE ?", "%"+id+"%")
+		add(`identity LIKE ? ESCAPE '\'`, containsPattern(id))
 	}
 	if cond, ok := tagFilterSQL(f.Tag); ok {
 		add(cond)

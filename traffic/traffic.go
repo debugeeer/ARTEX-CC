@@ -2112,7 +2112,7 @@ func (t *Traffic) DeleteHostExcept(ctx context.Context, host string, cited Cited
 	if err != nil {
 		return HostDeletion{}, err
 	}
-	where, args := `host LIKE ?`, []any{"%" + host + "%"}
+	where, args := `host LIKE ? ESCAPE '\'`, []any{containsPattern(host)}
 	treeWhere, treeArgs := where, args
 	if len(keep) > 0 {
 		// One JSON parameter instead of one per id, so a large evidence set
@@ -2130,7 +2130,7 @@ func (t *Traffic) DeleteHostExcept(ctx context.Context, host string, cited Cited
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
 	if len(keep) > 0 {
-		const kept = ` WHERE host LIKE ? AND id IN (SELECT value FROM json_each(?))`
+		const kept = ` WHERE host LIKE ? ESCAPE '\' AND id IN (SELECT value FROM json_each(?))`
 		if err := t.db.QueryRow(`SELECT (SELECT count(*) FROM exchanges`+kept+`), (SELECT count(*) FROM raw_tcp_streams`+kept+`)`,
 			append(args, args...)...).Scan(&d.Kept, &d.KeptTCPStreams); err != nil {
 			return HostDeletion{}, err
@@ -3364,8 +3364,8 @@ func (t *Traffic) patterns(host string) (*TrafficPatterns, error) {
 	where := ""
 	var args []any
 	if h := strings.TrimSpace(host); h != "" {
-		where = " WHERE host LIKE ?"
-		args = []any{"%" + h + "%"}
+		where = ` WHERE host LIKE ? ESCAPE '\'`
+		args = []any{containsPattern(h)}
 	}
 	topPathQ := `SELECT ` + listColumn("url_template") + `, COUNT(*) AS n FROM exchanges` + where + ` GROUP BY url_template ORDER BY n DESC LIMIT 20`
 	rows, err := t.db.Query(topPathQ, args...)
