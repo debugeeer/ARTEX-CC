@@ -157,8 +157,8 @@ function Unavailable({ info, remote }: { info: ClaudeLoginInfo; remote: boolean 
   return (
     <div className="space-y-2 text-sm">
       <p className="text-muted-foreground">
-        The claude-login service is not available, so the web UI cannot sign in yet. An API key account, at the bottom of this
-        page, works without it.
+        The claude-login service is not available, so the web UI cannot sign in yet. An API key account, below, works
+        without it.
       </p>
       {remote && (
         <>

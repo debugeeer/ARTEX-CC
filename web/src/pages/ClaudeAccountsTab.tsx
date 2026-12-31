@@ -301,10 +301,20 @@ export default function ClaudeAccountsTab() {
 
       <Card>
         <CardHeader>
+          <CardTitle>Add an API key account</CardTitle>
+          <CardDescription>A Console API key, billed to its Console organization.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <AddAPIKeyForm encrypted={data?.encrypted ?? false} onAdded={accountAdded} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Sign in from a terminal</CardTitle>
           <CardDescription>
-            Or run the sign-in yourself in a terminal on the server, attached to the real claude CLI. It adds the same
-            kind of account.
+            Run the sign-in yourself in a terminal on the server, attached to the real claude CLI. It adds the same kind
+            of account.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -328,16 +338,6 @@ export default function ClaudeAccountsTab() {
             <RefreshCw className={isFetching ? 'animate-spin' : undefined} />
             Reload accounts
           </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Add an API key account</CardTitle>
-          <CardDescription>A Console API key, billed to its Console organization.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <AddAPIKeyForm encrypted={data?.encrypted ?? false} onAdded={accountAdded} />
         </CardContent>
       </Card>
 
