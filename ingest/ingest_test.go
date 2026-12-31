@@ -208,6 +208,38 @@ func TestParseHttpxEmpty(t *testing.T) {
 	}
 }
 
+func TestParseHttpxHostIPAndLegacyHost(t *testing.T) {
+	t.Parallel()
+	data := strings.Join([]string{
+		`{"url":"https://www.example.com","host":"www.example.com","host_ip":"192.0.2.10","port":"443","status_code":200}`,
+		`{"url":"https://legacy.example.com","host":"192.0.2.11","port":"443","status_code":200}`,
+		`{"url":"https://ipv6.example.com","host":"ipv6.example.com","host_ip":"2001:db8::10","port":"443","status_code":200}`,
+		`{"url":"https://noip.example.com","host":"noip.example.com","port":"443","status_code":200}`,
+		`{"url":"https://badip.example.com","host":"badip.example.com","host_ip":"not-an-ip","port":"443","status_code":200}`,
+	}, "\n")
+
+	r, err := ParseHttpx(data)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(r.Assets) != 5 {
+		t.Fatalf("expected 5 assets, got %d", len(r.Assets))
+	}
+
+	wantIPs := []string{
+		"192.0.2.10",
+		"192.0.2.11",
+		"2001:db8::10",
+		"",
+		"",
+	}
+	for i, want := range wantIPs {
+		if r.Assets[i].IP != want {
+			t.Errorf("asset[%d] (%s): got IP %q, want %q", i, r.Assets[i].URL, r.Assets[i].IP, want)
+		}
+	}
+}
+
 func TestParseFfuf(t *testing.T) {
 	t.Parallel()
 	data := `{
