@@ -7,6 +7,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 - Importing nmap XML with `ingest_scanner_output` keeps the product, version, extra info and CPE names that `-sV` detects, in a new `software` field of the service asset. They were dropped, so a scan that found `Apache httpd 2.4.49 (Unix) PHP/7.4.33` recorded only that a web server was there. The field is replaced as a whole, so a version never stays behind when the product changes, and a scan that detects no software leaves it alone. `insert_assets` accepts it, and `list_assets` finds it with `software=`; match the parts separately, as in `software=Apache AND software=2.4.49`, since nmap calls that product `Apache httpd`. nmap's greppable output joins product, version and extra info into one string, so nothing is kept from it.
+- The web UI has a **Log out** button at the top right when login is on. Logging out was possible only through `POST /api/auth/logout`.
 
 ### Fixed
 - Importing nuclei output removes a login from a URL in `matched-at` or `host` before it is stored in a finding's host and evidence, as it already did for asset URLs (#842). `extracted-results` is kept as reported.

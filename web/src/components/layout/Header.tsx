@@ -3,6 +3,7 @@ import { Button } from '../ui/button'
 import { Separator } from '../ui/separator'
 import { Kbd } from '../ui/kbd'
 import { ConnectionStatus } from '../ConnectionStatus'
+import { LogoutButton } from './LogoutButton'
 import { useNavBadges } from '../../hooks/useNavBadges'
 import { useUnreadFindings } from '../../hooks/useUnreadFindings'
 import { usePreferences, type ThemeMode } from '../../stores/preferences'
@@ -63,6 +64,7 @@ export function Header({ onToggleSidebar, onOpenPalette }: HeaderProps) {
         >
           <ThemeIcon className="size-4" />
         </Button>
+        <LogoutButton />
       </div>
     </header>
   )
