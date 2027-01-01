@@ -340,7 +340,12 @@ export default function ClaudeLoginCard({
       prompted.current = prompt
       // scrollIntoView would also scroll the document under the app shell.
       const main = card.current?.closest('main')
-      if (main && card.current) main.scrollTop += card.current.getBoundingClientRect().top - main.getBoundingClientRect().top - 16
+      if (main && card.current) {
+        const view = main.getBoundingClientRect()
+        const { top, bottom } = card.current.getBoundingClientRect()
+        // Only as far as the card needs, so the tabs and accounts above it stay in view.
+        main.scrollTop += Math.min(top - view.top - 16, Math.max(0, bottom - view.bottom + 16))
+      }
       if (labelInput.current) {
         labelInput.current.focus({ preventScroll: true })
         labelInput.current.select()
